@@ -11,8 +11,10 @@
        sleep: { "YYYY-MM-DD": { bed: "HH:MM", wake: "HH:MM" | null } }, // day of waking up; null = still open
        mood: { "YYYY-MM-DD": [{ id, time: "HH:MM" | null, mood }] }, // sorted by time
          // mood: "happy" | "okay" | "meh" | "calm" | "sad" | "angry" | "anxious" | "tired"
+       outreach: { "YYYY-MM": { offers: { index: state }, responses: { index: state } } },
+         // Clients tab: one square per message; state "sent" | "replied" (empty ones left out)
 
-       ui: { openGoals: [id] },   // this device only, not synced
+       ui: { openGoals: [id], trackersTab: "trackers" | "clients" },   // this device only, not synced
        sync: { pending: { key: { table, row } }, cursor, user }
      }
    item = { id, text, created: "YYYY-MM-DD", doneOn: "YYYY-MM-DD" | null,
@@ -162,6 +164,7 @@ const Store = {
     }
     if (!d.sleep || typeof d.sleep !== 'object') d.sleep = {};
     if (!d.mood || typeof d.mood !== 'object') d.mood = {};
+    if (!d.outreach || typeof d.outreach !== 'object') d.outreach = {};
     // One mood per day -> a list of entries; the old one keeps the date as id
     for (const [date, mood] of Object.entries(d.mood)) {
       if (typeof mood === 'string') d.mood[date] = [{ id: date, time: null, mood }];
@@ -253,6 +256,22 @@ const Store = {
     if (rest.length) this.data.mood[key] = rest;
     else delete this.data.mood[key];
     Sync.queue('mood', Rows.mood(key, entry, true));
+    this.save();
+  },
+
+  // A Clients square: state 'empty' removes it (and an emptied grid/month)
+  putSquare(month, grid, index, state) {
+    const all = this.data.outreach;
+    const squares = ((all[month] || (all[month] = {}))[grid] || (all[month][grid] = {}));
+    if (state === 'empty') delete squares[index];
+    else squares[index] = state;
+    if (!Object.keys(squares).length) delete all[month][grid];
+    if (!Object.keys(all[month]).length) delete all[month];
+  },
+
+  setSquare(month, grid, index, state) {
+    this.putSquare(month, grid, index, state);
+    Sync.queue('outreach', Rows.outreach(month, grid, index, state));
     this.save();
   },
 
@@ -2038,6 +2057,7 @@ const MOOD_ROWS = [['happy', 'okay', 'meh'], ['calm', 'sad', 'angry'], ['anxious
 const tracker = {
   sleep: { month: null, pick: null, draft: null, pitch: null, slot: null },
   mood: { month: null, pick: null, armed: null },
+  clients: { month: null, pick: null },
 };
 
 const minToPx = (min) => (min / 60) * HOUR_PX;
@@ -2083,6 +2103,7 @@ const monthKeys = (month) =>
 function renderTrackers({ scroll = false } = {}) {
   renderSleep({ scroll });
   renderMood();
+  renderClients();
 }
 
 /* ----- Sleep ----- */
@@ -2211,11 +2232,14 @@ function renderSleep({ scroll = false } = {}) {
 
 // Today or tonight (or the month's last day) near the right edge of the view
 function scrollSleepToDay() {
+  const sc = els.sleepScroll;
+  // Hidden (the Clients tab is open): showTrackersTab scrolls it later
+  tracker.sleep.scrollPending = !sc.clientWidth;
+  if (tracker.sleep.scrollPending) return;
   const keys = monthKeys(tracker.sleep.month);
   const day = tonight() || currentDay;
   const last = keys.includes(day) ? keys.indexOf(day) : keys.length - 1;
   const pitch = sleepPitch();
-  const sc = els.sleepScroll;
   sc.scrollLeft = Math.max(0, (last + 1.5) * pitch - sc.clientWidth);
 }
 
@@ -2520,9 +2544,126 @@ function initMood() {
   });
 }
 
+/* ----- Clients ----- */
+
+// The stats under the grids; a third ("became clients") goes here later
+const OUTREACH_STATS = [
+  { label: ['outreaches', 'out of plan'], value: (s) => s.ofPlan },
+  { label: ['not ignored', 'ones'], value: (s) => s.notIgnored },
+];
+const SQUARE_LABELS = { empty: 'empty', sent: 'sent', replied: 'replied' };
+const SQUARE_CHECK_SVG =
+  '<svg viewBox="0 0 32 32" aria-hidden="true"><path d="M7.5 15.5 13 21 24.5 9.5" ' +
+  'fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+
+function outreachMonths() {
+  // Back to the earliest data, at least one month back, never ahead
+  const last = Stats.monthOf(currentDay);
+  let first = Stats.addMonths(last, -1);
+  for (const month of Object.keys(Store.data.outreach)) {
+    if (month < first) first = month;
+  }
+  return { first, last };
+}
+
+function renderClients() {
+  const state = tracker.clients;
+  const { first, last } = outreachMonths();
+  if (!state.month || state.month > last) state.month = last;
+  if (state.month < first) state.month = first;
+  els.clientsMonthName.textContent = monthLabel(state.month).toLowerCase();
+  els.clientsPrev.disabled = state.month <= first;
+  els.clientsNext.disabled = state.month >= last;
+
+  const month = Store.data.outreach[state.month] || {};
+  for (const grid of els.outreachGrids) {
+    const squares = month[grid.dataset.grid] || {};
+    const name = grid.dataset.grid;
+    grid.textContent = '';
+    for (let i = 0; i < Trackers.GRID_SIZE; i += 1) {
+      const sq = document.createElement('button');
+      sq.type = 'button';
+      sq.className = 'outreach-square';
+      sq.dataset.index = i;
+      const value = squares[i] || 'empty';
+      sq.dataset.state = value;
+      if (value === 'replied') sq.innerHTML = SQUARE_CHECK_SVG;
+      sq.setAttribute('aria-label', `${name} ${i + 1}: ${SQUARE_LABELS[value] || value}`);
+      grid.append(sq);
+    }
+  }
+
+  const stats = Trackers.outreachStats(month);
+  els.outreachStats.textContent = '';
+  for (const stat of OUTREACH_STATS) {
+    const box = document.createElement('p');
+    box.className = 'outreach-stat';
+    box.innerHTML = `<span class="outreach-stat__value">${pct(stat.value(stats))}</span>` +
+      `<span class="outreach-stat__label">${stat.label.join('<br>')}</span>`;
+    els.outreachStats.append(box);
+  }
+}
+
+function initClients() {
+  const header = els.trackersHeader;
+  els.clientsMonth = header.querySelector('.clients-month');
+  els.clientsMonthName = header.querySelector('.clients-month__name');
+  els.clientsPrev = header.querySelector('.clients-month__arrow[data-step="-1"]');
+  els.clientsNext = header.querySelector('.clients-month__arrow[data-step="1"]');
+  els.outreachGrids = [...document.querySelectorAll('.outreach-grid')];
+  els.outreachStats = document.querySelector('.outreach-stats');
+
+  for (const btn of [els.clientsPrev, els.clientsNext]) {
+    btn.addEventListener('click', () => {
+      tracker.clients.month = Stats.addMonths(tracker.clients.month, Number(btn.dataset.step));
+      renderClients();
+    });
+  }
+
+  for (const grid of els.outreachGrids) {
+    grid.addEventListener('click', (e) => {
+      const sq = e.target.closest('.outreach-square');
+      if (!sq) return;
+      const month = tracker.clients.month;
+      Store.setSquare(month, grid.dataset.grid, Number(sq.dataset.index), Trackers.nextState(sq.dataset.state));
+      renderClients();
+    });
+  }
+}
+
+/* ----- Trackers / Clients tabs ----- */
+
+function showTrackersTab(name, { render = true } = {}) {
+  if (name !== 'clients') name = 'trackers';
+  const changed = Store.data.ui.trackersTab !== name;
+  Store.data.ui.trackersTab = name;
+  if (changed) Store.save();
+  for (const tab of els.trackersHeader.querySelectorAll('.tracker-tab')) {
+    const active = tab.dataset.panel === name;
+    tab.classList.toggle('is-active', active);
+    tab.setAttribute('aria-selected', String(active));
+  }
+  for (const panel of document.querySelectorAll('.tracker-panel')) {
+    panel.hidden = panel.dataset.panel !== name;
+  }
+  els.clientsMonth.hidden = name !== 'clients';
+  // The sleep chart is measured from its width, which is 0 while hidden:
+  // lay it out again now (and scroll it, if that was skipped)
+  if (name === 'trackers' && render) renderSleep({ scroll: !!tracker.sleep.scrollPending });
+}
+
 function initTrackers() {
+  els.trackersHeader = document.querySelector('#trackers .app__header');
   initSleep();
   initMood();
+  initClients();
+  els.trackersHeader.querySelector('.tracker-tabs').addEventListener('click', (e) => {
+    const tab = e.target.closest('.tracker-tab');
+    if (!tab || tab.classList.contains('is-active')) return;
+    showTrackersTab(tab.dataset.panel);
+    document.getElementById('trackers').scrollTop = 0;
+  });
+  showTrackersTab(Store.data.ui.trackersTab, { render: false }); // renderAll follows
 }
 
 /* ---------- Tabs ---------- */

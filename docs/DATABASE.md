@@ -1,6 +1,6 @@
 # Jade! database
 
-Jade! keeps its data in Supabase (Postgres). The app works from a local copy and syncs it. Other clients, such as the Friday bot, read and write the same tables. The schema is in [`supabase/`](../supabase/): run `1_function.sql`, `2_tables.sql`, `3_security.sql`, `4_goals.sql`, `5_trackers.sql`, `6_moods.sql`, then `7_open_nights_and_moods.sql`.
+Jade! keeps its data in Supabase (Postgres). The app works from a local copy and syncs it. Other clients, such as the Friday bot, read and write the same tables. The schema is in [`supabase/`](../supabase/): run `1_function.sql`, `2_tables.sql`, `3_security.sql`, `4_goals.sql`, `5_trackers.sql`, `6_moods.sql`, `7_open_nights_and_moods.sql`, then `8_outreach.sql`.
 
 ## Connecting
 
@@ -16,7 +16,7 @@ Jade! keeps its data in Supabase (Postgres). The app works from a local copy and
 
 ## Rules for writers
 
-1. **Upsert, don't hard-delete.** Mark rows instead: `done = false`, `note = null`, `deleted = true`, and for a night both times `null`. Then other devices see the change when they sync.
+1. **Upsert, don't hard-delete.** Mark rows instead: `done = false`, `note = null`, `deleted = true`, for a night both times `null`, and for a Clients square `state = 'empty'`. Then other devices see the change when they sync.
 2. **Set `updated_at = now()` on every write.** It's how "latest change wins" works: the server ignores an update whose `updated_at` is older than the stored row. If you leave it out, a plain update is stamped with `now()` anyway.
 3. **Leave `synced_at` alone.** The server sets it. Clients pull rows with `synced_at` after their last pull.
 4. **Ids are text.** Use your own unique strings for new rows. A random UUID is fine.
@@ -149,6 +149,43 @@ sb.table("mood").insert({
 sb.table("mood").update({
     "deleted": True, "updated_at": datetime.now(timezone.utc).isoformat(),
 }).eq("id", ENTRY_ID).execute()
+```
+
+### `outreach`: the Clients tab (one square = one message)
+Each month has two grids of 30 squares (10 per row, 3 rows), one square per message:
+- `offers`: proposals sent out (cold outreach);
+- `responses`: jobs/requests answered (e.g. in Telegram).
+
+| column | type | |
+|---|---|---|
+| `month` | date | the month's **first day**, e.g. `2026-12-01` (other days are rejected) |
+| `grid` | text | `offers` or `responses` |
+| `square` | smallint | `0`–`29`: left to right, then the next row (`0`–`9` is the top row) |
+| `state` | text | `empty`, `sent` (filled orange) or `replied` (orange with a checkmark) |
+
+Key: (`user_id`, `month`, `grid`, `square`): writing the same square again replaces it. A missing row is an empty square; to clear one, set `state = 'empty'` (don't delete it). Each month starts empty.
+
+- **Fill in order.** To log a new message, take the grid's first empty square of the month: the lowest `square` from `0` to `29` that has no row or `state = 'empty'`. If all 30 are taken, the grid is full: don't write. When the reply comes, update that same square to `replied`.
+- **Stats** (shown under the grids), over both grids of a month, rounded to whole percents:
+  - "outreaches out of plan" = squares that are `sent` or `replied` ÷ 60;
+  - "not ignored ones" = `replied` ÷ (`sent` + `replied`); 0% when nothing is sent.
+- A later state, `client` (started working together), may be added after `replied`. It would count as sent and answered.
+
+```python
+month = "2026-12-01"
+rows = sb.table("outreach").select("square,state").eq("month", month)     .eq("grid", "offers").neq("state", "empty").execute().data
+taken = {r["square"] for r in rows}
+free = next((i for i in range(30) if i not in taken), None)  # None = grid full
+if free is not None:
+    sb.table("outreach").upsert({
+        "month": month, "grid": "offers", "square": free, "state": "sent",
+        "updated_at": datetime.now(timezone.utc).isoformat(),
+    }, on_conflict="user_id,month,grid,square").execute()
+# The client answered: same square
+sb.table("outreach").upsert({
+    "month": month, "grid": "offers", "square": free, "state": "replied",
+    "updated_at": datetime.now(timezone.utc).isoformat(),
+}, on_conflict="user_id,month,grid,square").execute()
 ```
 
 ### Common columns

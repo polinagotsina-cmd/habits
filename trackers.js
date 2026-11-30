@@ -1,7 +1,7 @@
 'use strict';
 
 /* ==========================================================================
-   Jade! — sleep tracker math
+   Jade! — tracker math (sleep, mood, clients)
    Pure functions, so tests/trackers.test.js can run them in Node. Times are
    "HH:MM" (24h), dates "YYYY-MM-DD", months "YYYY-MM". A night belongs to
    the day of waking up; the chart runs from 18:00 (top) to 18:00 the next
@@ -110,7 +110,43 @@ const Trackers = (() => {
       (a.time || '').localeCompare(b.time || '') || a.id.localeCompare(b.id));
   }
 
-  return { DAY_MIN, CHART_START, toMinutes, addDays, nightDay, openFor, sortMoods, duration, problem, span, formatDuration, formatTime, monthAverage, daysInMonth };
+  /* Clients: two grids of GRID_SIZE squares a month, one square per
+     message. A tap moves a square to the next state; after the last one
+     it's empty again. A later state (e.g. 'client') goes at the end: it
+     then counts as sent and answered in outreachStats too. */
+  const SQUARE_STATES = ['empty', 'sent', 'replied'];
+  const GRIDS = ['offers', 'responses'];
+  const GRID_SIZE = 30;
+
+  function nextState(state) {
+    const i = Math.max(0, SQUARE_STATES.indexOf(state)); // missing = empty
+    return SQUARE_STATES[(i + 1) % SQUARE_STATES.length];
+  }
+
+  // month = { offers: { index: state }, responses: { ... } }, empty squares
+  // left out. ofPlan: sent squares out of all 60; notIgnored: answered out
+  // of sent (0 when nothing is sent).
+  function outreachStats(month) {
+    const answeredFrom = SQUARE_STATES.indexOf('replied');
+    let sent = 0;
+    let answered = 0;
+    for (const grid of GRIDS) {
+      for (const state of Object.values((month && month[grid]) || {})) {
+        const i = SQUARE_STATES.indexOf(state);
+        if (i <= 0) continue;
+        sent += 1;
+        if (i >= answeredFrom) answered += 1;
+      }
+    }
+    return {
+      sent,
+      answered,
+      ofPlan: sent / (GRIDS.length * GRID_SIZE),
+      notIgnored: sent ? answered / sent : 0,
+    };
+  }
+
+  return { SQUARE_STATES, GRIDS, GRID_SIZE, nextState, outreachStats, DAY_MIN, CHART_START, toMinutes, addDays, nightDay, openFor, sortMoods, duration, problem, span, formatDuration, formatTime, monthAverage, daysInMonth };
 })();
 
 if (typeof module !== 'undefined') module.exports = Trackers;

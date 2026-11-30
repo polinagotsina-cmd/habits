@@ -1560,3 +1560,152 @@ button {
 .mood-entry.is-armed {
   color: var(--orange);
 }
+
+/* ---------- Trackers / Clients tabs (design/Trakers CLIENTS STATS.png) ---------- */
+
+.tracker-tabs {
+  display: flex;
+  gap: 17px;
+  left: calc(var(--safe-left) + 30px);
+}
+
+.tracker-tab {
+  position: relative;
+  letter-spacing: -0.02em; /* as .logo; .app * would make it -4% */
+  transition: color var(--screen-fade) ease;
+  touch-action: manipulation;
+}
+
+.tracker-tab.is-active {
+  color: var(--orange);
+  cursor: default;
+}
+
+/* 44px tap target */
+.tracker-tab::before {
+  content: "";
+  position: absolute;
+  inset: -11px -8px;
+}
+
+.clients-month {
+  position: absolute;
+  top: calc(var(--safe-top) + 14px);
+  right: calc(var(--safe-right) + 17px);
+  display: flex;
+  align-items: center;
+  height: 23px; /* the tabs' line */
+  font-size: 16px;
+  line-height: 20px;
+}
+
+.clients-month[hidden] {
+  display: none;
+}
+
+.clients-month__name {
+  margin: 0 8px;
+}
+
+/* A thin chevron, as in the mockup; 44px tap target */
+.clients-month__arrow {
+  position: relative;
+  width: 7px;
+  height: 13px;
+  touch-action: manipulation;
+}
+
+.clients-month__arrow::before {
+  content: "";
+  position: absolute;
+  inset: -16px -10px;
+}
+
+.clients-month__arrow::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 8px;
+  height: 8px;
+  border: solid currentColor;
+  border-width: 0 0 1.5px 1.5px;
+  transform: translate(-25%, -50%) rotate(45deg);
+}
+
+.clients-month__arrow[data-step="1"]::after {
+  transform: translate(-75%, -50%) rotate(-135deg);
+}
+
+.clients-month__arrow:disabled {
+  opacity: 0.15;
+  cursor: default;
+}
+
+/* ---------- Clients ---------- */
+
+.outreach {
+  margin-top: 80px;
+}
+
+.outreach:first-child {
+  margin-top: 21px;
+}
+
+.outreach-grid {
+  display: grid;
+  grid-template-columns: repeat(10, 1fr); /* 32px squares on a 390px phone */
+  gap: 2px;
+  margin-top: 14px;
+  padding: 0 calc(var(--safe-right) + 26px) 0 calc(var(--safe-left) + 26px);
+}
+
+.outreach-square {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  aspect-ratio: 1;
+  border-radius: 5px;
+  background: var(--empty);
+  color: var(--cream);
+  transition: background-color 0.15s ease;
+  touch-action: manipulation;
+}
+
+.outreach-square[data-state="sent"],
+.outreach-square[data-state="replied"] {
+  background: var(--orange);
+}
+
+.outreach-square svg {
+  width: 100%;
+  height: 100%;
+}
+
+/* Room for a third stat ("became clients") later: they share the row */
+.outreach-stats {
+  display: flex;
+  justify-content: center;
+  margin-top: 97px;
+  padding: 0 calc(var(--safe-right) + 16px) 0 calc(var(--safe-left) + 16px);
+  text-align: center;
+}
+
+.outreach-stat {
+  flex: 0 1 140px;
+}
+
+.outreach-stat__value {
+  display: block;
+  font-family: var(--font-serif);
+  font-size: 50px;
+  line-height: 1;
+  letter-spacing: -0.04em;
+}
+
+.outreach-stat__label {
+  display: block;
+  margin-top: 1px;
+  font-size: 16px;
+  line-height: 16px;
+}

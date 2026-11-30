@@ -39,6 +39,7 @@ const TABLES = {
   todos: { key: ['id'], order: 'id' },
   sleep: { key: ['date'], order: 'date' },
   mood: { key: ['id'], order: 'date,id' },
+  outreach: { key: ['month', 'grid', 'square'], order: 'month,grid,square' },
 };
 
 class AuthError extends Error {}
@@ -167,6 +168,8 @@ const Rows = {
   mood: (date, entry, deleted = false) => ({
     id: entry.id, date, time: entry.time, mood: entry.mood, deleted,
   }),
+  // A Clients square; the month is stored as its first day. 'empty' = cleared.
+  outreach: (month, grid, square, state) => ({ month: `${month}-01`, grid, square, state }),
 };
 
 const rowKey = (table, row) => `${table}:${TABLES[table].key.map((k) => row[k]).join('|')}`;
@@ -174,7 +177,7 @@ const newer = (a, b) => Date.parse(a) > Date.parse(b);
 
 // Everything stored locally, as rows (for the first upload)
 function allRows() {
-  const out = { habits: [], habit_checks: [], habit_notes: [], todos: [], sleep: [], mood: [] };
+  const out = { habits: [], habit_checks: [], habit_notes: [], todos: [], sleep: [], mood: [], outreach: [] };
   const d = Store.data;
   for (const h of d.habits) out.habits.push(Rows.habit(h));
   for (const [date, day] of Object.entries(d.days)) {
@@ -189,6 +192,11 @@ function allRows() {
   for (const [date, night] of Object.entries(d.sleep)) out.sleep.push(Rows.sleep(date, night));
   for (const [date, list] of Object.entries(d.mood)) {
     for (const entry of list) out.mood.push(Rows.mood(date, entry));
+  }
+  for (const [month, grids] of Object.entries(d.outreach)) {
+    for (const [grid, squares] of Object.entries(grids)) {
+      for (const [i, state] of Object.entries(squares)) out.outreach.push(Rows.outreach(month, grid, Number(i), state));
+    }
   }
   // Checks/notes may name habits that aren't in the list (renamed or removed
   // ids): give them a habit row so nothing is rejected.
@@ -249,6 +257,8 @@ function applyRow(table, row) {
     if (!row.deleted) list.push({ id, time: row.time ? row.time.slice(0, 5) : null, mood: row.mood });
     if (list.length) d.mood[row.date] = Trackers.sortMoods(list);
     else delete d.mood[row.date];
+  } else if (table === 'outreach') {
+    Store.putSquare(row.month.slice(0, 7), row.grid, row.square, row.state);
   }
 }
 

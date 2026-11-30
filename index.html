@@ -112,9 +112,18 @@
   <!-- Screen: Trackers -->
   <main id="trackers" class="screen app" aria-label="Trackers">
     <header class="app__header">
-      <div class="logo">Trackers</div>
+      <div class="logo tracker-tabs" role="tablist">
+        <button class="tracker-tab" type="button" role="tab" data-panel="trackers" aria-controls="panel-trackers">Trackers</button>
+        <button class="tracker-tab" type="button" role="tab" data-panel="clients" aria-controls="panel-clients">Clients</button>
+      </div>
+      <div class="clients-month" hidden>
+        <button class="clients-month__arrow" type="button" data-step="-1" aria-label="Previous month"></button>
+        <span class="clients-month__name"></span>
+        <button class="clients-month__arrow" type="button" data-step="1" aria-label="Next month"></button>
+      </div>
     </header>
 
+    <div id="panel-trackers" class="tracker-panel" role="tabpanel" data-panel="trackers">
     <section class="tracker tracker--sleep" aria-labelledby="sleep-heading">
       <h2 id="sleep-heading" class="tracker__name">sleep</h2>
       <div class="tracker__month">
@@ -170,6 +179,20 @@
         <p class="mood-entries" hidden></p>
       </div>
     </section>
+    </div>
+
+    <!-- One square = one message: empty -> sent -> replied -> empty -->
+    <div id="panel-clients" class="tracker-panel clients" role="tabpanel" data-panel="clients" hidden>
+      <section class="outreach" aria-labelledby="offers-heading">
+        <h2 id="offers-heading" class="section-title">Offers</h2>
+        <div class="outreach-grid" data-grid="offers"></div>
+      </section>
+      <section class="outreach" aria-labelledby="responses-heading">
+        <h2 id="responses-heading" class="section-title">Responses</h2>
+        <div class="outreach-grid" data-grid="responses"></div>
+      </section>
+      <div class="outreach-stats"></div>
+    </div>
   </main>
 
   <!-- Bottom tab toggle -->

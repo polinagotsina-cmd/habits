@@ -85,3 +85,25 @@ test('daysInMonth', () => {
   assert.equal(T.daysInMonth('2028-02'), 29);
   assert.equal(T.daysInMonth('2026-12'), 31);
 });
+
+test('clients: a tap cycles empty -> sent -> replied -> empty', () => {
+  assert.equal(T.nextState('empty'), 'sent');
+  assert.equal(T.nextState(undefined), 'sent');
+  assert.equal(T.nextState('sent'), 'replied');
+  assert.equal(T.nextState('replied'), 'empty');
+});
+
+test('clients: stats over both grids', () => {
+  assert.deepEqual(T.outreachStats(undefined), { sent: 0, answered: 0, ofPlan: 0, notIgnored: 0 });
+  // The mockup: offers sent, replied, sent, replied; responses replied, sent
+  const month = {
+    offers: { 0: 'sent', 1: 'replied', 2: 'sent', 3: 'replied' },
+    responses: { 0: 'replied', 1: 'sent' },
+  };
+  const s = T.outreachStats(month);
+  assert.equal(s.sent, 6);
+  assert.equal(s.answered, 3);
+  assert.equal(s.ofPlan, 6 / 60);
+  assert.equal(s.notIgnored, 0.5);
+  assert.equal(T.outreachStats({ offers: { 5: 'sent' } }).notIgnored, 0);
+});
