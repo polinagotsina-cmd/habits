@@ -12,9 +12,12 @@
        mood: { "YYYY-MM-DD": [{ id, time: "HH:MM" | null, mood }] }, // sorted by time
          // mood: "happy" | "okay" | "meh" | "calm" | "sad" | "angry" | "anxious" | "tired"
        outreach: { "YYYY-MM": { offers: { index: state }, responses: { index: state } } },
-         // Clients tab: one square per message; state "sent" | "replied" (empty ones left out)
+         // Clients (Projects > Work): one square per message; state "sent" | "replied" (empty ones left out)
+       must: { films: [item], series: [item], travel: [item], buy: [item] },
+         // Must-Be lists (table "must"); checked items are kept for good
 
-       ui: { openGoals: [id], trackersTab: "trackers" | "clients" },   // this device only, not synced
+       ui: { openGoals: [id], todoTab: "todo" | "trackers" | "must",
+             projectsTab: "personal" | "work" },   // this device only, not synced
        sync: { pending: { key: { table, row } }, cursor, user }
      }
    item = { id, text, created: "YYYY-MM-DD", doneOn: "YYYY-MM-DD" | null,
@@ -42,6 +45,8 @@ let HABITS = []; // active habits in display order, see refreshHabits()
 const STORAGE_KEY = 'habits.v1'; // name kept so existing data stays put
 const TODO_LISTS = ['today', 'longterm', 'goals'];
 const TASK_LISTS = ['today', 'longterm']; // plain lists; goals are their own thing
+const MUST_LISTS = ['films', 'series', 'travel', 'buy']; // Must-Be, stored in the "must" table
+const isMust = (list) => MUST_LISTS.includes(list);
 const WELCOME_MS = 1500;
 const LONG_PRESS_MS = 500;
 const LONG_PRESS_MOVE_PX = 10;
@@ -165,12 +170,20 @@ const Store = {
     if (!d.sleep || typeof d.sleep !== 'object') d.sleep = {};
     if (!d.mood || typeof d.mood !== 'object') d.mood = {};
     if (!d.outreach || typeof d.outreach !== 'object') d.outreach = {};
+    if (!d.must || typeof d.must !== 'object') d.must = {};
+    for (const name of MUST_LISTS) {
+      if (!Array.isArray(d.must[name])) d.must[name] = [];
+    }
     // One mood per day -> a list of entries; the old one keeps the date as id
     for (const [date, mood] of Object.entries(d.mood)) {
       if (typeof mood === 'string') d.mood[date] = [{ id: date, time: null, mood }];
     }
     if (!d.ui || typeof d.ui !== 'object') d.ui = {};
     if (!Array.isArray(d.ui.openGoals)) d.ui.openGoals = [];
+    // Clients used to be a tab next to Trackers; it's Projects > Work now
+    if (!d.ui.projectsTab) d.ui.projectsTab = d.ui.trackersTab === 'clients' ? 'work' : 'personal';
+    if (!d.ui.todoTab) d.ui.todoTab = 'todo';
+    delete d.ui.trackersTab;
     if (!Array.isArray(d.habits)) {
       d.habits = DEFAULT_HABITS.map((h, i) => ({ ...h, position: i, archived: false }));
     }
@@ -309,8 +322,14 @@ const Store = {
 
   /* ----- To-do lists ----- */
 
+  // To-do lists and Must-Be lists share these helpers; only where they're
+  // kept and which table they sync to differ.
+  lists(list) {
+    return isMust(list) ? this.data.must : this.data.todos;
+  },
+
   todos(list) {
-    return this.data.todos[list];
+    return this.lists(list)[list];
   },
 
   todo(list, id) {
@@ -333,7 +352,7 @@ const Store = {
       weight: fields.weight || 'thin',
     };
     this.todos(list).push(item);
-    Sync.queue('todos', Rows.todo(list, item));
+    queueTodo(list, item);
     this.save();
     return item;
   },
@@ -343,7 +362,7 @@ const Store = {
     if (!item) return;
     item.doneOn = done ? currentDay : null;
     item.doneAt = done ? new Date().toISOString() : null;
-    Sync.queue('todos', Rows.todo(list, item));
+    queueTodo(list, item);
     this.save();
   },
 
@@ -352,15 +371,15 @@ const Store = {
     const item = this.todo(list, id);
     if (!item) return;
     Object.assign(item, fields);
-    Sync.queue('todos', Rows.todo(list, item));
+    queueTodo(list, item);
     this.save();
   },
 
   // Removing a goal removes its blocks too
   removeTodo(list, id) {
     const gone = this.todos(list).filter((t) => t.id === id || t.parentId === id);
-    for (const item of gone) Sync.queue('todos', Rows.todo(list, item, true));
-    this.data.todos[list] = this.todos(list).filter((t) => !gone.includes(t));
+    for (const item of gone) queueTodo(list, item, true);
+    this.lists(list)[list] = this.todos(list).filter((t) => !gone.includes(t));
     this.save();
   },
 
@@ -382,11 +401,11 @@ const Store = {
       items.forEach((t, k) => {
         if (t.position === k) return;
         t.position = k;
-        Sync.queue('todos', Rows.todo(list, t));
+        queueTodo(list, t);
       });
     } else {
       items[i].position = pos;
-      Sync.queue('todos', Rows.todo(list, items[i]));
+      queueTodo(list, items[i]);
     }
     this.save();
   },
@@ -453,7 +472,15 @@ const Store = {
   },
 };
 
+// A to-do or Must-Be item changed: send it to its table
+function queueTodo(list, item, deleted = false) {
+  if (isMust(list)) Sync.queue('must', Rows.must(list, item, deleted));
+  else Sync.queue('todos', Rows.todo(list, item, deleted));
+}
+
 const byPosition = (a, b) => a.position - b.position;
+// Checked longest ago first, so a newly checked item lands at the very bottom
+const byEarliestDone = (a, b) => (a.doneAt || '').localeCompare(b.doneAt || '') || byPosition(a, b);
 // Most recently checked first (items checked before done_at existed last)
 const byLatestDone = (a, b) => (b.doneAt || '').localeCompare(a.doneAt || '') || byPosition(a, b);
 
@@ -1293,24 +1320,28 @@ function initStats() {
    "+ add …" opens an inline input that stays open for the next item.
    Goals have their own section below. */
 
+// The section (or Must-Be group) holding a list
 function todoSection(list) {
-  return document.querySelector(`.todo-section[data-list="${list}"]`);
+  return document.querySelector(`[data-list="${list}"]`);
 }
 
 function todoUl(list) {
   return todoSection(list).querySelector('.todo-list');
 }
 
-// Checked items pinned at the top, then the rest in their own order
+// To-dos: checked items pinned at the top, then the rest in their own order.
+// Must-Be: the open ones in their own order, then the checked ones below.
 function orderedTodos(list) {
   const items = Store.todos(list);
-  return [...items.filter((t) => t.doneOn).sort(byLatestDone), ...items.filter((t) => !t.doneOn).sort(byPosition)];
+  const open = items.filter((t) => !t.doneOn).sort(byPosition);
+  if (isMust(list)) return [...open, ...items.filter((t) => t.doneOn).sort(byEarliestDone)];
+  return [...items.filter((t) => t.doneOn).sort(byLatestDone), ...open];
 }
 
 function renderTodos() {
   Store.purgeTodos(currentDay);
   Store.updateGoals();
-  for (const list of TASK_LISTS) {
+  for (const list of [...TASK_LISTS, ...MUST_LISTS]) {
     todoUl(list).replaceChildren(...orderedTodos(list).map((item) => createTodo(list, item)));
   }
   renderGoals();
@@ -1331,6 +1362,13 @@ function pinnedCount(ul) {
   return n;
 }
 
+// Must-Be: the open items before the checked ones at the bottom
+function openCount(ul) {
+  let n = 0;
+  while (ul.children[n] && !ul.children[n].classList.contains('is-done')) n++;
+  return n;
+}
+
 function createTodo(list, item) {
   const li = document.createElement('li');
   li.className = `todo${item.doneOn ? ' is-done' : ''}`;
@@ -1348,7 +1386,8 @@ function createTodo(list, item) {
     },
     drag: () => !li.classList.contains('is-done') && {
       el: li,
-      min: pinnedCount(li.parentElement),
+      min: isMust(list) ? 0 : pinnedCount(li.parentElement),
+      max: isMust(list) ? openCount(li.parentElement) : undefined,
       onDrop: (ids) => Store.reposition(list, li.dataset.id, ids),
     },
   });
@@ -1360,7 +1399,8 @@ function updateTodoLabel(li, item) {
     `${item.doneOn ? 'Uncheck' : 'Check'} ${item.text}`);
 }
 
-// The item moves (to the top, or back among the unchecked) once the
+// The item moves (to the top, or back among the unchecked; Must-Be: to the
+// bottom, or back up) once the
 // checkmark has been seen; quick taps on several items move them together.
 function toggleTodo(li, list) {
   const item = Store.todo(list, li.dataset.id);
@@ -1491,13 +1531,16 @@ function openAddInput(addEl, add, { circle = true } = {}) {
 }
 
 function initTodos() {
-  for (const list of TASK_LISTS) {
+  for (const list of [...TASK_LISTS, ...MUST_LISTS]) {
     const addEl = todoSection(list).querySelector('.todo-add');
     renderAddButton(addEl);
     addEl.addEventListener('click', (e) => {
       if (!e.target.closest('.todo-add__btn')) return;
       openAddInput(addEl, (text) => {
-        todoUl(list).appendChild(createTodo(list, Store.addTodo(list, text)));
+        const ul = todoUl(list);
+        const li = createTodo(list, Store.addTodo(list, text));
+        // Must-Be: above the checked items at the bottom
+        ul.insertBefore(li, isMust(list) ? ul.children[openCount(ul)] || null : null);
       });
     });
   }
@@ -1887,7 +1930,8 @@ function openBlockEditor(goalLi, li) {
 /* ---------- Drag and drop ----------
    Long press, then move without lifting: the item lifts and follows the
    pointer while the items around it slide out of the way; releasing drops
-   it there. The first `min` items (checked ones pinned at the top) can't be
+   it there. The first `min` items (checked ones pinned at the top) and the
+   items from `max` on (Must-Be's checked ones at the bottom) can't be
    passed. Near the top or bottom edge the screen scrolls along. Positions
    are kept in screen-content coordinates so scrolling mid-drag is fine. */
 
@@ -1903,7 +1947,8 @@ const eventY = (e) => (e.touches ? (e.touches[0] || e.changedTouches[0]).clientY
 const Drag = {
   active: null,
 
-  // cfg: { el, min, onDrop(ids) } with ids = the new order from index min on.
+  // cfg: { el, min, max, onDrop(ids) } with ids = the new order from index
+  // min up to max (default: to the end).
   // startY: where the press began, so the item stays under the finger.
   start(cfg, e, startY) {
     const { el } = cfg;
@@ -1919,7 +1964,9 @@ const Drag = {
     const from = siblings.indexOf(el);
     this.active = {
       cfg, el, siblings, boxes, from, to: from, scroller, scroll0,
-      min: Math.min(cfg.min || 0, from), startY, y: eventY(e), frame: 0,
+      min: Math.min(cfg.min || 0, from),
+      max: Math.max(cfg.max === undefined ? siblings.length : cfg.max, from + 1),
+      startY, y: eventY(e), frame: 0,
     };
 
     el.classList.add('is-lifted');
@@ -1957,7 +2004,7 @@ const Drag = {
     const mid = (i) => a.boxes[i].top + a.boxes[i].height / 2;
     let to = a.from;
     while (to > a.min && center < mid(to - 1)) to--;
-    while (to < a.boxes.length - 1 && center > mid(to + 1)) to++;
+    while (to < a.max - 1 && center > mid(to + 1)) to++;
     if (to === a.to) return;
     a.to = to;
 
@@ -2024,7 +2071,7 @@ const Drag = {
     setTimeout(() => a.siblings.forEach((s) => { s.style.transition = ''; }), DRAG_SETTLE_MS);
 
     // Lines still being typed have no id yet and don't count
-    if (a.to !== a.from) a.cfg.onDrop(order.slice(a.min).map((s) => s.dataset.id).filter(Boolean));
+    if (a.to !== a.from) a.cfg.onDrop(order.slice(a.min, a.max).map((s) => s.dataset.id).filter(Boolean));
   },
 };
 
@@ -2233,7 +2280,7 @@ function renderSleep({ scroll = false } = {}) {
 // Today or tonight (or the month's last day) near the right edge of the view
 function scrollSleepToDay() {
   const sc = els.sleepScroll;
-  // Hidden (the Clients tab is open): showTrackersTab scrolls it later
+  // Hidden (another tab is open): showPageTab scrolls it later
   tracker.sleep.scrollPending = !sc.clientWidth;
   if (tracker.sleep.scrollPending) return;
   const keys = monthKeys(tracker.sleep.month);
@@ -2605,7 +2652,7 @@ function renderClients() {
 }
 
 function initClients() {
-  const header = els.trackersHeader;
+  const header = document.querySelector('#projects .app__header');
   els.clientsMonth = header.querySelector('.clients-month');
   els.clientsMonthName = header.querySelector('.clients-month__name');
   els.clientsPrev = header.querySelector('.clients-month__arrow[data-step="-1"]');
@@ -2631,39 +2678,55 @@ function initClients() {
   }
 }
 
-/* ----- Trackers / Clients tabs ----- */
+function initTrackers() {
+  initSleep();
+  initMood();
+  initClients();
+}
 
-function showTrackersTab(name, { render = true } = {}) {
-  if (name !== 'clients') name = 'trackers';
-  const changed = Store.data.ui.trackersTab !== name;
-  Store.data.ui.trackersTab = name;
-  if (changed) Store.save();
-  for (const tab of els.trackersHeader.querySelectorAll('.tracker-tab')) {
+/* ---------- Tabs at the top of a screen ----------
+   To do list: To Do List · Trackers · Must-Be. Projects: Personal · Work.
+   Each screen remembers its last tab on this device (Store.data.ui). */
+
+const PAGE_TABS = {
+  todo: { key: 'todoTab', names: ['todo', 'trackers', 'must'] },
+  projects: { key: 'projectsTab', names: ['personal', 'work'] },
+};
+
+function showPageTab(screenId, name, { render = true } = {}) {
+  const { key, names } = PAGE_TABS[screenId];
+  if (!names.includes(name)) name = names[0];
+  const screen = document.getElementById(screenId);
+  if (Store.data.ui[key] !== name) {
+    Store.data.ui[key] = name;
+    Store.save();
+  }
+  for (const tab of screen.querySelectorAll('.page-tab')) {
     const active = tab.dataset.panel === name;
     tab.classList.toggle('is-active', active);
     tab.setAttribute('aria-selected', String(active));
   }
-  for (const panel of document.querySelectorAll('.tracker-panel')) {
+  for (const panel of screen.querySelectorAll('.page-panel')) {
     panel.hidden = panel.dataset.panel !== name;
   }
-  els.clientsMonth.hidden = name !== 'clients';
+  if (screenId === 'projects') els.clientsMonth.hidden = name !== 'work';
   // The sleep chart is measured from its width, which is 0 while hidden:
   // lay it out again now (and scroll it, if that was skipped)
   if (name === 'trackers' && render) renderSleep({ scroll: !!tracker.sleep.scrollPending });
 }
 
-function initTrackers() {
-  els.trackersHeader = document.querySelector('#trackers .app__header');
-  initSleep();
-  initMood();
-  initClients();
-  els.trackersHeader.querySelector('.tracker-tabs').addEventListener('click', (e) => {
-    const tab = e.target.closest('.tracker-tab');
-    if (!tab || tab.classList.contains('is-active')) return;
-    showTrackersTab(tab.dataset.panel);
-    document.getElementById('trackers').scrollTop = 0;
-  });
-  showTrackersTab(Store.data.ui.trackersTab, { render: false }); // renderAll follows
+function initPageTabs() {
+  for (const [screenId, { key }] of Object.entries(PAGE_TABS)) {
+    const screen = document.getElementById(screenId);
+    screen.querySelector('.page-tabs').addEventListener('click', (e) => {
+      const tab = e.target.closest('.page-tab');
+      if (!tab || tab.classList.contains('is-active')) return;
+      if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+      showPageTab(screenId, tab.dataset.panel);
+      screen.scrollTop = 0;
+    });
+    showPageTab(screenId, Store.data.ui[key], { render: false }); // renderAll follows
+  }
 }
 
 /* ---------- Tabs ---------- */
@@ -2809,6 +2872,7 @@ initGrid();
 initStats();
 initTodos();
 initTrackers();
+initPageTabs();
 initTabs();
 renderAll();
 initDayWatch();

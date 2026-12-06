@@ -85,45 +85,36 @@
     </section>
   </main>
 
-  <!-- Screen: To Do List -->
-  <main id="todo" class="screen app" aria-label="To Do List">
+  <!-- Screen: To do list (To Do List · Trackers · Must-Be) -->
+  <main id="todo" class="screen app" aria-label="To do list">
     <header class="app__header">
-      <div class="logo">To Do List</div>
-    </header>
-
-    <section class="todo-section" data-list="today" aria-label="Today's tasks">
-      <ul class="todo-list"></ul>
-      <div class="todo-add" data-label="add a task"></div>
-    </section>
-
-    <section class="todo-section" data-list="longterm" aria-labelledby="longterm-heading">
-      <h2 id="longterm-heading" class="section-title section-title--left">Long Term Tasks</h2>
-      <ul class="todo-list"></ul>
-      <div class="todo-add" data-label="add a task"></div>
-    </section>
-
-    <section class="todo-section todo-section--card" data-list="goals" aria-labelledby="goals-heading">
-      <h2 id="goals-heading" class="section-title section-title--left">Goals</h2>
-      <ul class="todo-list"></ul>
-      <div class="todo-add" data-label="add a goal"></div>
-    </section>
-  </main>
-
-  <!-- Screen: Trackers -->
-  <main id="trackers" class="screen app" aria-label="Trackers">
-    <header class="app__header">
-      <div class="logo tracker-tabs" role="tablist">
-        <button class="tracker-tab" type="button" role="tab" data-panel="trackers" aria-controls="panel-trackers">Trackers</button>
-        <button class="tracker-tab" type="button" role="tab" data-panel="clients" aria-controls="panel-clients">Clients</button>
-      </div>
-      <div class="clients-month" hidden>
-        <button class="clients-month__arrow" type="button" data-step="-1" aria-label="Previous month"></button>
-        <span class="clients-month__name"></span>
-        <button class="clients-month__arrow" type="button" data-step="1" aria-label="Next month"></button>
+      <div class="logo page-tabs" role="tablist">
+        <button class="page-tab" type="button" role="tab" data-panel="todo" aria-controls="panel-todo">To Do List</button>
+        <button class="page-tab" type="button" role="tab" data-panel="trackers" aria-controls="panel-trackers">Trackers</button>
+        <button class="page-tab" type="button" role="tab" data-panel="must" aria-controls="panel-must">Must-Be</button>
       </div>
     </header>
 
-    <div id="panel-trackers" class="tracker-panel" role="tabpanel" data-panel="trackers">
+    <div id="panel-todo" class="page-panel" role="tabpanel" data-panel="todo">
+      <section class="todo-section" data-list="today" aria-label="Today's tasks">
+        <ul class="todo-list"></ul>
+        <div class="todo-add" data-label="add a task"></div>
+      </section>
+
+      <section class="todo-section" data-list="longterm" aria-labelledby="longterm-heading">
+        <h2 id="longterm-heading" class="section-title section-title--left">Long Term Tasks</h2>
+        <ul class="todo-list"></ul>
+        <div class="todo-add" data-label="add a task"></div>
+      </section>
+
+      <section class="todo-section todo-section--card" data-list="goals" aria-labelledby="goals-heading">
+        <h2 id="goals-heading" class="section-title section-title--left">Goals</h2>
+        <ul class="todo-list"></ul>
+        <div class="todo-add" data-label="add a goal"></div>
+      </section>
+    </div>
+
+    <div id="panel-trackers" class="page-panel" role="tabpanel" data-panel="trackers" hidden>
     <section class="tracker tracker--sleep" aria-labelledby="sleep-heading">
       <h2 id="sleep-heading" class="tracker__name">sleep</h2>
       <div class="tracker__month">
@@ -181,8 +172,59 @@
     </section>
     </div>
 
+
+    <!-- Kept forever: checked items sink to the bottom of their group -->
+    <div id="panel-must" class="page-panel must" role="tabpanel" data-panel="must" hidden>
+      <section class="todo-section" aria-labelledby="watch-heading">
+        <h2 id="watch-heading" class="section-title section-title--left">Must-Watch</h2>
+        <div class="must-group must-group--sub" data-list="films">
+          <h3 class="must-group__title">Films</h3>
+          <ul class="todo-list"></ul>
+          <div class="todo-add" data-label="add a film"></div>
+        </div>
+        <div class="must-group must-group--sub" data-list="series">
+          <h3 class="must-group__title">Series</h3>
+          <ul class="todo-list"></ul>
+          <div class="todo-add" data-label="add a show"></div>
+        </div>
+      </section>
+      <section class="todo-section" aria-labelledby="travel-heading">
+        <h2 id="travel-heading" class="section-title section-title--left">Must-Travel</h2>
+        <div class="must-group" data-list="travel">
+          <ul class="todo-list"></ul>
+          <div class="todo-add" data-label="add a place"></div>
+        </div>
+      </section>
+      <section class="todo-section" aria-labelledby="buy-heading">
+        <h2 id="buy-heading" class="section-title section-title--left">Must-Buy</h2>
+        <div class="must-group" data-list="buy">
+          <ul class="todo-list"></ul>
+          <div class="todo-add" data-label="add a thing"></div>
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <!-- Screen: Projects (Personal · Work) -->
+  <main id="projects" class="screen app" aria-label="Projects">
+    <header class="app__header">
+      <div class="logo page-tabs" role="tablist">
+        <button class="page-tab" type="button" role="tab" data-panel="personal" aria-controls="panel-personal">Personal</button>
+        <button class="page-tab" type="button" role="tab" data-panel="work" aria-controls="panel-work">Work</button>
+      </div>
+      <div class="clients-month" hidden>
+        <button class="clients-month__arrow" type="button" data-step="-1" aria-label="Previous month"></button>
+        <span class="clients-month__name"></span>
+        <button class="clients-month__arrow" type="button" data-step="1" aria-label="Next month"></button>
+      </div>
+    </header>
+
+    <!-- Personal projects come here later -->
+    <div id="panel-personal" class="page-panel" role="tabpanel" data-panel="personal"></div>
+
     <!-- One square = one message: empty -> sent -> replied -> empty -->
-    <div id="panel-clients" class="tracker-panel clients" role="tabpanel" data-panel="clients" hidden>
+    <div id="panel-work" class="page-panel" role="tabpanel" data-panel="work" hidden>
+      <div class="work-projects"></div> <!-- work projects come here later -->
       <section class="outreach" aria-labelledby="offers-heading">
         <h2 id="offers-heading" class="section-title">Offers</h2>
         <div class="outreach-grid" data-grid="offers"></div>
@@ -199,7 +241,7 @@
   <nav class="tabbar" aria-label="Screens">
     <button class="tab is-active" type="button" data-screen="habits" aria-pressed="true"><span class="tab__pill">Habits</span></button>
     <button class="tab" type="button" data-screen="todo" aria-pressed="false"><span class="tab__pill">To do list</span></button>
-    <button class="tab" type="button" data-screen="trackers" aria-pressed="false"><span class="tab__pill">Trackers</span></button>
+    <button class="tab" type="button" data-screen="projects" aria-pressed="false"><span class="tab__pill">Projects</span></button>
   </nav>
 
   <script src="stats.js"></script>

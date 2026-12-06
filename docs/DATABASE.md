@@ -1,6 +1,6 @@
 # Jade! database
 
-Jade! keeps its data in Supabase (Postgres). The app works from a local copy and syncs it. Other clients, such as the Friday bot, read and write the same tables. The schema is in [`supabase/`](../supabase/): run `1_function.sql`, `2_tables.sql`, `3_security.sql`, `4_goals.sql`, `5_trackers.sql`, `6_moods.sql`, `7_open_nights_and_moods.sql`, then `8_outreach.sql`.
+Jade! keeps its data in Supabase (Postgres). The app works from a local copy and syncs it. Other clients, such as the Friday bot, read and write the same tables. The schema is in [`supabase/`](../supabase/): run `1_function.sql`, `2_tables.sql`, `3_security.sql`, `4_goals.sql`, `5_trackers.sql`, `6_moods.sql`, `7_open_nights_and_moods.sql`, `8_outreach.sql`, then `9_must.sql`.
 
 ## Connecting
 
@@ -16,7 +16,7 @@ Jade! keeps its data in Supabase (Postgres). The app works from a local copy and
 
 ## Rules for writers
 
-1. **Upsert, don't hard-delete.** Mark rows instead: `done = false`, `note = null`, `deleted = true`, for a night both times `null`, and for a Clients square `state = 'empty'`. Then other devices see the change when they sync.
+1. **Upsert, don't hard-delete.** Mark rows instead: `done = false`, `note = null`, `deleted = true` (to-dos, moods, Must-Be items), for a night both times `null`, and for a Clients square `state = 'empty'`. Then other devices see the change when they sync.
 2. **Set `updated_at = now()` on every write.** It's how "latest change wins" works: the server ignores an update whose `updated_at` is older than the stored row. If you leave it out, a plain update is stamped with `now()` anyway.
 3. **Leave `synced_at` alone.** The server sets it. Clients pull rows with `synced_at` after their last pull.
 4. **Ids are text.** Use your own unique strings for new rows. A random UUID is fine.
@@ -151,7 +151,7 @@ sb.table("mood").update({
 }).eq("id", ENTRY_ID).execute()
 ```
 
-### `outreach`: the Clients tab (one square = one message)
+### `outreach`: Clients, in Projects > Work (one square = one message)
 Each month has two grids of 30 squares (10 per row, 3 rows), one square per message:
 - `offers`: proposals sent out (cold outreach);
 - `responses`: jobs/requests answered (e.g. in Telegram).
@@ -186,6 +186,38 @@ sb.table("outreach").upsert({
     "month": month, "grid": "offers", "square": free, "state": "replied",
     "updated_at": datetime.now(timezone.utc).isoformat(),
 }, on_conflict="user_id,month,grid,square").execute()
+```
+
+### `must`: the Must-Be lists (To do list > Must-Be)
+| column | type | |
+|---|---|---|
+| `id` | text | key; a new unique string per item (a random UUID is fine) |
+| `list` | text | `films` or `series` (Must-Watch), `travel` (Must-Travel: places), `buy` (Must-Buy: things) |
+| `text` | text | shown as is; emojis are fine |
+| `position` | float | order among the open items of its list, ascending |
+| `created_on` | date | |
+| `done_on` | date, null | day it was checked (watched, visited, bought); `null` = open |
+| `done_at` | timestamptz, null | moment it was checked; set it together with `done_on` |
+| `deleted` | bool | removed by the user |
+
+Key: (`user_id`, `id`).
+
+- **Checked items never disappear.** Unlike to-dos, the lists are a collection of what was watched, visited and bought.
+- **Order in the app:** the open items first, by `position`; then the checked ones, struck through, earliest `done_at` first (the last one checked is at the very bottom). Unchecking (`done_on = null`, `done_at = null`) moves an item back among the open ones, at its old `position`.
+- To add an item, insert a row with a new `id`, `deleted = false`, `done_on = null` and a `position` greater than the others in its list. To remove one, set `deleted = true`.
+
+```python
+sb.table("must").insert({
+    "id": str(uuid.uuid4()), "list": "films", "text": "Past Lives",
+    "position": LAST_POSITION + 1,  # max position in the list, + 1
+    "created_on": "2026-12-07", "deleted": False,
+    "updated_at": datetime.now(timezone.utc).isoformat(),
+}).execute()
+# Watched it
+sb.table("must").update({
+    "done_on": "2026-12-08", "done_at": datetime.now(timezone.utc).isoformat(),
+    "updated_at": datetime.now(timezone.utc).isoformat(),
+}).eq("id", ITEM_ID).execute()
 ```
 
 ### Common columns

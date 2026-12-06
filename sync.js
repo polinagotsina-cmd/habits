@@ -40,6 +40,7 @@ const TABLES = {
   sleep: { key: ['date'], order: 'date' },
   mood: { key: ['id'], order: 'date,id' },
   outreach: { key: ['month', 'grid', 'square'], order: 'month,grid,square' },
+  must: { key: ['id'], order: 'id' }, // last: newest table (9_must.sql)
 };
 
 class AuthError extends Error {}
@@ -135,7 +136,11 @@ async function rest(path, options = {}, retried = false) {
     Auth.session.expires_at = 0;
     return rest(path, options, true);
   }
-  if (!res.ok) throw new Error(`${method} ${path.split('?')[0]}: ${res.status} ${await res.text()}`);
+  if (!res.ok) {
+    const err = new Error(`${method} ${path.split('?')[0]}: ${res.status} ${await res.text()}`);
+    err.status = res.status;
+    throw err;
+  }
   return method === 'GET' ? res.json() : null;
 }
 
@@ -170,14 +175,29 @@ const Rows = {
   }),
   // A Clients square; the month is stored as its first day. 'empty' = cleared.
   outreach: (month, grid, square, state) => ({ month: `${month}-01`, grid, square, state }),
+  must: (list, item, deleted = false) => ({
+    id: item.id,
+    list,
+    text: item.text,
+    position: item.position,
+    created_on: item.created,
+    done_on: item.doneOn || null,
+    done_at: item.doneAt || null,
+    deleted,
+  }),
 };
+
+// A table the server doesn't have yet (its SQL file not run): PostgREST
+// answers 404. Skip it so the other tables keep syncing; its changes stay
+// in the outbox until the table exists.
+const isMissingTable = (e) => e.status === 404;
 
 const rowKey = (table, row) => `${table}:${TABLES[table].key.map((k) => row[k]).join('|')}`;
 const newer = (a, b) => Date.parse(a) > Date.parse(b);
 
 // Everything stored locally, as rows (for the first upload)
 function allRows() {
-  const out = { habits: [], habit_checks: [], habit_notes: [], todos: [], sleep: [], mood: [], outreach: [] };
+  const out = { habits: [], habit_checks: [], habit_notes: [], todos: [], sleep: [], mood: [], outreach: [], must: [] };
   const d = Store.data;
   for (const h of d.habits) out.habits.push(Rows.habit(h));
   for (const [date, day] of Object.entries(d.days)) {
@@ -197,6 +217,9 @@ function allRows() {
     for (const [grid, squares] of Object.entries(grids)) {
       for (const [i, state] of Object.entries(squares)) out.outreach.push(Rows.outreach(month, grid, Number(i), state));
     }
+  }
+  for (const list of MUST_LISTS) {
+    for (const item of d.must[list]) out.must.push(Rows.must(list, item));
   }
   // Checks/notes may name habits that aren't in the list (renamed or removed
   // ids): give them a habit row so nothing is rejected.
@@ -259,6 +282,19 @@ function applyRow(table, row) {
     else delete d.mood[row.date];
   } else if (table === 'outreach') {
     Store.putSquare(row.month.slice(0, 7), row.grid, row.square, row.state);
+  } else if (table === 'must') {
+    for (const list of MUST_LISTS) d.must[list] = d.must[list].filter((t) => t.id !== row.id);
+    if (row.deleted || !d.must[row.list]) return; // checked items stay for good
+    const items = d.must[row.list];
+    items.push({
+      id: row.id,
+      text: row.text,
+      created: row.created_on,
+      doneOn: row.done_on,
+      doneAt: row.done_at || null,
+      position: row.position,
+    });
+    items.sort((a, b) => a.position - b.position);
   }
 }
 
@@ -323,11 +359,19 @@ const Sync = {
   async firstUpload() {
     const rows = allRows();
     const userId = Auth.userId;
+    const later = []; // tables the server doesn't have yet
     for (const table of Object.keys(TABLES)) {
-      await this.upsert(table, rows[table], 'resolution=ignore-duplicates');
+      try {
+        await this.upsert(table, rows[table], 'resolution=ignore-duplicates');
+      } catch (e) {
+        if (!isMissingTable(e)) throw e;
+        later.push(table);
+      }
     }
     const sync = Store.data.sync;
     sync.pending = {}; // all of it was just uploaded
+    // Except those: queued, so they go up once the table exists
+    for (const table of later) rows[table].forEach((row) => this.queue(table, row));
     sync.user = userId;
     sync.cursor = null;
     Store.save();
@@ -338,7 +382,13 @@ const Sync = {
     for (const table of Object.keys(TABLES)) {
       const batch = Object.entries(pending).filter(([, p]) => p.table === table);
       if (!batch.length) continue;
-      await this.upsert(table, batch.map(([, p]) => p.row), 'resolution=merge-duplicates');
+      try {
+        await this.upsert(table, batch.map(([, p]) => p.row), 'resolution=merge-duplicates');
+      } catch (e) {
+        if (!isMissingTable(e)) throw e;
+        console.warn(`[sync] no table "${table}" yet: run its file in supabase/`);
+        continue;
+      }
       // Done, unless the row changed again while uploading
       for (const [key, p] of batch) {
         if (pending[key] && pending[key].row.updated_at === p.row.updated_at) delete pending[key];
@@ -367,8 +417,14 @@ const Sync = {
     for (const [table, { order }] of Object.entries(TABLES)) {
       for (let offset = 0; ; offset += PAGE_SIZE) {
         const filter = since ? `&synced_at=gt.${encodeURIComponent(since)}` : '';
-        const rows = await rest(
-          `${table}?select=*${filter}&order=synced_at,${order}&limit=${PAGE_SIZE}&offset=${offset}`);
+        let rows;
+        try {
+          rows = await rest(
+            `${table}?select=*${filter}&order=synced_at,${order}&limit=${PAGE_SIZE}&offset=${offset}`);
+        } catch (e) {
+          if (!isMissingTable(e)) throw e;
+          break;
+        }
         for (const row of rows) {
           if (!cursor || newer(row.synced_at, cursor)) cursor = row.synced_at;
           const key = rowKey(table, row);

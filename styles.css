@@ -939,6 +939,33 @@ button {
   cursor: default;
 }
 
+/* ---------- Must-Be (design/To do list MUST-BE.png) ----------
+   Laid out like the To Do List; Must-Watch's two groups sit tighter. */
+
+.must .todo-section:first-of-type {
+  margin-top: 24px;
+}
+
+.must-group__title {
+  margin: 7px 0 5.5px;
+  font-size: 16px;
+  font-weight: 400;
+  line-height: 20px;
+  text-transform: uppercase;
+}
+
+.must-group + .must-group .must-group__title {
+  margin-top: 18px;
+}
+
+.must-group--sub .todo {
+  padding: 3px 0 4px;
+}
+
+.must-group--sub .todo-add {
+  margin-top: 6px;
+}
+
 /* ---------- Goals ----------
    Vertical rhythm measured from the mockup. Gaps are padding at the top of
    the row below them, so they're part of that row when tapping. */
@@ -1561,28 +1588,28 @@ button {
   color: var(--orange);
 }
 
-/* ---------- Trackers / Clients tabs (design/Trakers CLIENTS STATS.png) ---------- */
+/* ---------- Tabs at the top of a screen (design/To Do List TO DO LIST.png, Projects WORK.png) ---------- */
 
-.tracker-tabs {
+.page-tabs {
   display: flex;
   gap: 17px;
   left: calc(var(--safe-left) + 30px);
 }
 
-.tracker-tab {
+.page-tab {
   position: relative;
   letter-spacing: -0.02em; /* as .logo; .app * would make it -4% */
   transition: color var(--screen-fade) ease;
   touch-action: manipulation;
 }
 
-.tracker-tab.is-active {
+.page-tab.is-active {
   color: var(--orange);
   cursor: default;
 }
 
 /* 44px tap target */
-.tracker-tab::before {
+.page-tab::before {
   content: "";
   position: absolute;
   inset: -11px -8px;
@@ -1648,7 +1675,7 @@ button {
   margin-top: 80px;
 }
 
-.outreach:first-child {
+.outreach:first-of-type {
   margin-top: 21px;
 }
 
