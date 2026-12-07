@@ -3692,10 +3692,34 @@ function initDayWatch() {
 
 /* ---------- Service worker ---------- */
 
+// iOS only looks for a new version when the app is launched, so also ask
+// whenever it comes back to the foreground. Once a new version has taken
+// over, reload into it: right away, or when nothing is being typed.
 function registerServiceWorker() {
   if (!('serviceWorker' in navigator)) return;
+  const hadController = !!navigator.serviceWorker.controller; // not on the very first visit
+  let reloadPending = false;
+  const reloadWhenIdle = () => {
+    if (!reloadPending) return;
+    const typing = document.activeElement && document.activeElement.matches('input, textarea, select');
+    if (typing || !document.querySelector('.sheet[hidden]') || Drag.active) return;
+    reloadPending = false;
+    location.reload();
+  };
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!hadController) return;
+    reloadPending = true;
+    reloadWhenIdle();
+  });
+  document.addEventListener('focusout', () => setTimeout(reloadWhenIdle, 300));
   window.addEventListener('load', () => {
-    navigator.serviceWorker.register('sw.js').catch(() => { /* offline support unavailable */ });
+    navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then((reg) => {
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState !== 'visible') return;
+        reg.update().catch(() => { /* offline */ });
+        reloadWhenIdle();
+      });
+    }).catch(() => { /* offline support unavailable */ });
   });
 }
 
