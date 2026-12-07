@@ -2256,7 +2256,10 @@ button {
   appearance: none;
 }
 
-/* ---------- Add / edit a project ---------- */
+/* ---------- Add / edit a project (design/New project pop up.jpg, drawn at 2x) ----------
+   A 317px yellow card: three underlined fields 35px apart (orange line on
+   the focused one), an orange pill showing the new project's name, and an
+   underlined "Cancel" under it. */
 
 .sheet {
   position: fixed;
@@ -2281,74 +2284,94 @@ button {
 .sheet__form {
   display: flex;
   flex-direction: column;
-  width: min(339px, 100%);
-  padding: 22px 24px 18px;
+  width: min(317px, 100%);
+  padding: 22px 35px 28px;
   border-radius: var(--card-radius);
   background: var(--yellow);
-  letter-spacing: -0.02em;
 }
 
-.sheet__title {
-  margin-bottom: 16px;
-  font-family: var(--font-serif);
-  font-size: 34px;
+.sheet__form,
+.sheet__form * {
+  letter-spacing: -0.04em; /* Inter -4%, as in the app */
+}
+
+/* Name, Subtitle, Deadline (and Linked goal when editing) */
+.sheet__field {
+  display: block;
+  width: 100%;
+  margin: 0 0 6px;
+  padding: 6px 0 2px;
+  border: 0;
+  border-bottom: 1px solid var(--text);
+  border-radius: 0;
+  background: transparent;
+  color: var(--text);
+  font-family: var(--font-sans);
+  font-size: 16px; /* >= 16px so iOS doesn't zoom */
   font-weight: 400;
-  line-height: 1.1;
-  letter-spacing: -0.03em;
+  line-height: 20px;
+  outline: none;
+  -webkit-user-select: text;
+  user-select: text;
+  -webkit-appearance: none;
+  appearance: none;
 }
 
-.sheet__input {
-  margin-bottom: 14px;
+.sheet__field::placeholder {
+  color: var(--text);
+  opacity: 1;
 }
 
-.sheet__input.is-missing {
+.sheet__field:focus,
+.sheet__field:focus-within,
+.sheet__field.is-missing {
   border-bottom-color: var(--orange);
 }
 
-.sheet__label {
-  display: block;
-  margin: 4px 0 8px;
-  color: var(--orange);
-  font-size: 14px;
-  font-weight: 500;
-  line-height: 18px;
-}
-
-.sheet__deadline {
-  display: flex;
-  gap: 8px;
-  margin-bottom: 16px;
-}
-
-.sheet__date,
-.sheet__none {
+/* The date input covers the field: a tap opens the calendar */
+.sheet__date {
   position: relative;
-  padding: 0 12px;
-  border: 1px solid var(--orange);
-  border-radius: 999px;
-  font-size: 14px;
-  line-height: 28px;
-  white-space: nowrap;
   cursor: pointer;
+}
+
+.sheet__date-text {
+  display: block;
+  padding-right: 24px; /* room for the clear button */
+}
+
+.sheet__clear {
+  position: absolute;
+  z-index: 1; /* above the date input */
+  top: 4px;
+  right: -6px;
+  width: 24px;
+  height: 24px;
   touch-action: manipulation;
 }
 
-.sheet__date:not(.is-empty),
-.sheet__none.is-on {
-  background: var(--orange);
-  color: var(--cream);
+.sheet__clear[hidden] {
+  display: none;
 }
 
-.sheet__date.is-empty {
-  color: var(--orange);
-}
-
-.sheet__none {
-  color: var(--orange);
+/* A thin ×, like the app's thin plus turned 45° */
+.sheet__clear::before {
+  content: "";
+  position: absolute;
+  inset: 7px;
+  background:
+    linear-gradient(currentColor, currentColor) center / 1px 100% no-repeat,
+    linear-gradient(currentColor, currentColor) center / 100% 1px no-repeat;
+  transform: rotate(45deg);
 }
 
 .sheet__goal {
-  margin-bottom: 16px;
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+}
+
+.sheet__goal span {
+  flex: none;
 }
 
 .sheet__goal[hidden],
@@ -2357,45 +2380,81 @@ button {
 }
 
 .sheet__select {
-  width: 100%;
-  padding: 6px 0;
+  flex: 1;
+  min-width: 0;
+  padding: 0;
   border: 0;
-  border-bottom: 1px solid rgba(45, 45, 45, 0.35);
   border-radius: 0;
   background: transparent;
-  color: var(--text);
+  color: var(--orange);
   font-family: var(--font-sans);
   font-size: 16px;
   line-height: 20px;
+  text-align: right;
+  text-align-last: right;
+  text-overflow: ellipsis;
   outline: none;
   -webkit-appearance: none;
   appearance: none;
 }
 
-.sheet__actions {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 18px;
-  margin-top: 4px;
-}
-
+/* 36px under the last line: an orange pill, 31px tall, the name on it */
 .sheet__save {
-  margin-top: 0;
-}
-
-.sheet__cancel {
+  align-self: center;
+  max-width: 100%;
+  margin-top: 29px;
+  padding: 0 15px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--orange);
+  color: var(--cream);
   font-size: 16px;
-  line-height: 36px;
+  line-height: 31px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   touch-action: manipulation;
 }
 
+.sheet__cancel {
+  position: relative;
+  align-self: center;
+  margin-top: 5px;
+  font-size: 16px;
+  line-height: 20px;
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+  touch-action: manipulation;
+}
+
+/* 44px tap targets around the small text buttons */
+.sheet__cancel::before,
+.sheet__delete::before {
+  content: "";
+  position: absolute;
+  inset: -12px -16px;
+}
+
+/* The native date input stays tappable but shows nothing of its own */
+.sheet__date input {
+  border: 0;
+  background: transparent;
+  color: transparent;
+}
+
+.sheet__date input::-webkit-datetime-edit,
+.sheet__date input::-webkit-calendar-picker-indicator {
+  opacity: 0;
+}
+
+/* Editing only */
 .sheet__delete {
-  align-self: flex-start;
+  position: relative;
+  align-self: center;
   margin-top: 14px;
   color: var(--muted);
   font-size: 14px;
-  line-height: 30px;
+  line-height: 20px;
   touch-action: manipulation;
 }
 

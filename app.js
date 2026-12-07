@@ -2629,8 +2629,10 @@ function openProjectSheet({ id = null, kind = 'personal' }) {
   sheet.id = project ? project.id : null;
   sheet.kind = project ? project.kind : kind;
   sheet.armed = false;
-  f.querySelector('.sheet__title').textContent = project ? 'Edit project' : 'New project';
+  f.setAttribute('aria-label', project ? 'Edit project' : 'New project');
   f.elements.name.value = project ? project.name : '';
+  f.elements.name.classList.remove('is-missing');
+  updateSheetButton();
   f.elements.subtitle.value = project ? project.subtitle || '' : '';
   setSheetDeadline(project ? project.deadline : null);
   for (const el of f.querySelectorAll('[data-edit]')) el.hidden = !project;
@@ -2649,15 +2651,20 @@ function closeProjectSheet() {
   sheet.el.hidden = true;
 }
 
-// null = no deadline
+// A new project's button shows the name being typed ("Surfing website");
+// editing says "Save"
+function updateSheetButton() {
+  const name = sheet.form.elements.name.value.trim();
+  sheet.form.querySelector('.sheet__save').textContent = sheet.id ? 'Save' : name || 'Add project';
+}
+
+// null = no deadline: the field shows "Deadline", like the others' placeholders
 function setSheetDeadline(date) {
   const f = sheet.form;
   f.elements.deadline.value = date || '';
-  const none = f.querySelector('.sheet__none');
-  none.classList.toggle('is-on', !date);
-  none.setAttribute('aria-pressed', String(!date));
   f.querySelector('.sheet__date').classList.toggle('is-empty', !date);
-  f.querySelector('.sheet__date-text').textContent = date ? Projects.formatDate(date, currentDay) : 'Pick a date';
+  f.querySelector('.sheet__date-text').textContent = date ? Projects.formatDate(date, currentDay) : 'Deadline';
+  f.querySelector('.sheet__clear').hidden = !date;
 }
 
 function saveProjectSheet() {
@@ -2733,9 +2740,18 @@ function initProjects() {
     e.preventDefault();
     saveProjectSheet();
   });
-  f.elements.name.addEventListener('input', () => f.elements.name.classList.remove('is-missing'));
+  f.elements.name.addEventListener('input', () => {
+    f.elements.name.classList.remove('is-missing');
+    updateSheetButton();
+  });
+  // Enter in Name goes on to Subtitle; in Subtitle it saves (the form's submit)
+  f.elements.name.addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter' || e.isComposing) return;
+    e.preventDefault();
+    f.elements.subtitle.focus();
+  });
   f.elements.deadline.addEventListener('change', () => setSheetDeadline(f.elements.deadline.value || null));
-  f.querySelector('.sheet__none').addEventListener('click', () => setSheetDeadline(null));
+  f.querySelector('.sheet__clear').addEventListener('click', () => setSheetDeadline(null));
   f.querySelector('.sheet__cancel').addEventListener('click', closeProjectSheet);
   f.querySelector('.sheet__delete').addEventListener('click', deleteFromSheet);
   sheet.el.addEventListener('click', (e) => {

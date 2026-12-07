@@ -245,30 +245,25 @@
     </div>
   </main>
 
-  <!-- Add / edit a project -->
+  <!-- Add / edit a project (design/New project pop up.jpg) -->
   <div class="sheet" hidden>
-    <form class="sheet__form" novalidate aria-labelledby="sheet-title">
-      <h2 id="sheet-title" class="sheet__title">New project</h2>
-      <input class="login__input sheet__input" name="name" type="text" placeholder="Name"
+    <form class="sheet__form" novalidate aria-label="New project">
+      <input class="sheet__field" name="name" type="text" placeholder="Name"
         autocomplete="off" enterkeyhint="next" aria-label="Name">
-      <input class="login__input sheet__input" name="subtitle" type="text" placeholder="Subtitle (optional)"
-        autocomplete="off" enterkeyhint="done" aria-label="Subtitle">
-      <p class="sheet__label">Deadline</p>
-      <div class="sheet__deadline">
-        <label class="sheet__date">
-          <span class="sheet__date-text">Pick a date</span>
-          <input name="deadline" type="date" aria-label="Deadline">
-        </label>
-        <button class="sheet__none" type="button">no deadline</button>
+      <input class="sheet__field" name="subtitle" type="text" placeholder="Subtitle"
+        autocomplete="off" enterkeyhint="done" aria-label="Subtitle (optional)">
+      <!-- Tapping opens the date picker; empty = no deadline -->
+      <div class="sheet__field sheet__date is-empty">
+        <span class="sheet__date-text">Deadline</span>
+        <input name="deadline" type="date" aria-label="Deadline">
+        <button class="sheet__clear" type="button" aria-label="No deadline" hidden></button>
       </div>
-      <label class="sheet__goal" data-edit>
-        <span class="sheet__label">Linked goal</span>
-        <select class="sheet__select" name="goal"></select>
+      <label class="sheet__field sheet__goal" data-edit>
+        <span>Linked goal</span>
+        <select class="sheet__select" name="goal" aria-label="Linked goal"></select>
       </label>
-      <div class="sheet__actions">
-        <button class="sheet__cancel" type="button">Cancel</button>
-        <button class="login__button sheet__save" type="submit">Save</button>
-      </div>
+      <button class="sheet__save" type="submit">Add project</button>
+      <button class="sheet__cancel" type="button">Cancel</button>
       <button class="sheet__delete" type="button" data-edit>Delete project</button>
     </form>
   </div>
