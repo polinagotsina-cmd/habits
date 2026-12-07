@@ -15,8 +15,14 @@
          // Clients (Projects > Work): one square per message; state "sent" | "replied" (empty ones left out)
        must: { films: [item], series: [item], travel: [item], buy: [item] },
          // Must-Be lists (table "must"); checked items are kept for good
+       projects: [{ id, kind: "personal" | "work", name, subtitle, deadline: "YYYY-MM-DD" | null,
+                    goalId, position, created }],
+       projectBlocks: [{ id, projectId, type, weight, text, section, position,
+                         due: "YYYY-MM-DD" | null, repeat: "daily" | "mon,fri" | null,
+                         created, doneOn, doneAt }],   // see projects.js
+       routineChecks: { blockId: { "YYYY-MM-DD": doneAt } },   // a routine done on a day
 
-       ui: { openGoals: [id], todoTab: "todo" | "trackers" | "must",
+       ui: { openGoals: [id], openProjects: [id], todoTab: "todo" | "trackers" | "must",
              projectsTab: "personal" | "work" },   // this device only, not synced
        sync: { pending: { key: { table, row } }, cursor, user }
      }
@@ -178,8 +184,12 @@ const Store = {
     for (const [date, mood] of Object.entries(d.mood)) {
       if (typeof mood === 'string') d.mood[date] = [{ id: date, time: null, mood }];
     }
+    if (!Array.isArray(d.projects)) d.projects = [];
+    if (!Array.isArray(d.projectBlocks)) d.projectBlocks = [];
+    if (!d.routineChecks || typeof d.routineChecks !== 'object') d.routineChecks = {};
     if (!d.ui || typeof d.ui !== 'object') d.ui = {};
     if (!Array.isArray(d.ui.openGoals)) d.ui.openGoals = [];
+    if (!Array.isArray(d.ui.openProjects)) d.ui.openProjects = [];
     // Clients used to be a tab next to Trackers; it's Projects > Work now
     if (!d.ui.projectsTab) d.ui.projectsTab = d.ui.trackersTab === 'clients' ? 'work' : 'personal';
     if (!d.ui.todoTab) d.ui.todoTab = 'todo';
@@ -387,8 +397,11 @@ const Store = {
   // the items it was dragged among), so only one row changes. Equal
   // positions (old data) leave no room in between: then renumber them all.
   reposition(list, id, ids) {
-    const items = ids.map((x) => this.todo(list, x));
-    const i = ids.indexOf(id);
+    this.placeAmong(ids.map((x) => this.todo(list, x)), ids.indexOf(id), (t) => queueTodo(list, t));
+  },
+
+  // items[i] gets a position between its neighbours in items
+  placeAmong(items, i, queue) {
     if (i < 0 || items.some((t) => !t)) return;
     const prev = items[i - 1];
     const next = items[i + 1];
@@ -401,11 +414,11 @@ const Store = {
       items.forEach((t, k) => {
         if (t.position === k) return;
         t.position = k;
-        queueTodo(list, t);
+        queue(t);
       });
     } else {
       items[i].position = pos;
-      queueTodo(list, items[i]);
+      queue(items[i]);
     }
     this.save();
   },
@@ -454,6 +467,172 @@ const Store = {
     for (const goal of this.goals()) this.updateGoalDone(goal.id);
     const ids = new Set(this.goals().map((g) => g.id));
     this.data.ui.openGoals = this.data.ui.openGoals.filter((id) => ids.has(id));
+  },
+
+  /* ----- Projects (see projects.js for the math) ----- */
+
+  projects(kind) {
+    return this.data.projects.filter((p) => p.kind === kind).sort(byPosition);
+  },
+
+  project(id) {
+    return this.data.projects.find((p) => p.id === id);
+  },
+
+  // fields: name, subtitle, deadline
+  addProject(kind, fields) {
+    const siblings = this.projects(kind);
+    const project = {
+      id: newId(),
+      kind,
+      name: fields.name,
+      subtitle: fields.subtitle || '',
+      deadline: fields.deadline || null,
+      goalId: null,
+      position: Math.max(-1, ...siblings.map((p) => p.position)) + 1,
+      created: currentDay,
+    };
+    this.data.projects.push(project);
+    Sync.queue('projects', Rows.project(project));
+    this.save();
+    return project;
+  },
+
+  // fields: any of name, subtitle, deadline, goalId
+  updateProject(id, fields) {
+    const project = this.project(id);
+    if (!project) return;
+    Object.assign(project, fields);
+    Sync.queue('projects', Rows.project(project));
+    this.save();
+  },
+
+  // Its blocks go too. Routine history stays on the server.
+  removeProject(id) {
+    const project = this.project(id);
+    if (!project) return;
+    for (const block of this.pblocks(id)) {
+      Sync.queue('project_blocks', Rows.projectBlock(block, true));
+      delete this.data.routineChecks[block.id];
+    }
+    this.data.projectBlocks = this.data.projectBlocks.filter((b) => b.projectId !== id);
+    this.data.projects = this.data.projects.filter((p) => p !== project);
+    Sync.queue('projects', Rows.project(project, true));
+    this.setProjectOpen(id, false);
+    this.save();
+  },
+
+  isProjectOpen(id) {
+    return this.data.ui.openProjects.includes(id);
+  },
+
+  setProjectOpen(id, open) {
+    const ids = this.data.ui.openProjects.filter((x) => x !== id);
+    if (open) ids.push(id);
+    this.data.ui.openProjects = ids;
+    this.save();
+  },
+
+  // A project's blocks in position order
+  pblocks(projectId) {
+    return this.data.projectBlocks.filter((b) => b.projectId === projectId).sort(byPosition);
+  },
+
+  pblock(id) {
+    return this.data.projectBlocks.find((b) => b.id === id);
+  },
+
+  // block: { type, weight, text, due, repeat }; added at the end
+  addPBlock(projectId, block) {
+    const siblings = this.pblocks(projectId);
+    const item = {
+      id: newId(),
+      projectId,
+      type: block.type,
+      weight: block.weight,
+      text: block.text,
+      section: null,
+      position: Math.max(-1, ...siblings.map((b) => b.position)) + 1,
+      due: block.due || null,
+      repeat: block.repeat || null,
+      created: currentDay,
+      doneOn: null,
+      doneAt: null,
+    };
+    this.data.projectBlocks.push(item);
+    Sync.queue('project_blocks', Rows.projectBlock(item));
+    this.save();
+    return item;
+  },
+
+  // fields: any of text, type, weight, due, repeat, doneOn, doneAt
+  updatePBlock(id, fields) {
+    const item = this.pblock(id);
+    if (!item) return;
+    Object.assign(item, fields);
+    Sync.queue('project_blocks', Rows.projectBlock(item));
+    this.save();
+  },
+
+  removePBlock(id) {
+    const item = this.pblock(id);
+    if (!item) return;
+    Sync.queue('project_blocks', Rows.projectBlock(item, true));
+    this.data.projectBlocks = this.data.projectBlocks.filter((b) => b !== item);
+    delete this.data.routineChecks[id];
+    this.save();
+  },
+
+  repositionPBlock(id, ids) {
+    this.placeAmong(ids.map((x) => this.pblock(x)), ids.indexOf(id),
+      (b) => Sync.queue('project_blocks', Rows.projectBlock(b)));
+  },
+
+  // Each block's section (the heading above it) is stored for other
+  // clients: keep it right after headings change or blocks move
+  resection(projectId) {
+    const blocks = this.pblocks(projectId);
+    const sections = Projects.sectionsOf(blocks);
+    let changed = false;
+    for (const b of blocks) {
+      const section = sections[b.id] || null;
+      if ((b.section || null) === section) continue;
+      b.section = section;
+      Sync.queue('project_blocks', Rows.projectBlock(b));
+      changed = true;
+    }
+    if (changed) this.save();
+  },
+
+  // A routine's checks by day, or null
+  checks(blockId) {
+    return this.data.routineChecks[blockId] || null;
+  },
+
+  // A routine counts as done on the day it's checked; a one-off task once
+  isPTaskDone(block, day = currentDay) {
+    if (!block.repeat) return !!block.doneOn;
+    const checks = this.checks(block.id);
+    return !!(checks && checks[day]);
+  },
+
+  // A routine is checked for today only (its history is kept by day)
+  setPTaskDone(id, done, day = currentDay) {
+    const block = this.pblock(id);
+    if (!block || block.type !== 'task') return;
+    const at = done ? new Date().toISOString() : null;
+    if (block.repeat) {
+      const days = this.data.routineChecks[id] || (this.data.routineChecks[id] = {});
+      if (done) days[day] = at;
+      else delete days[day];
+      if (!Object.keys(days).length) delete this.data.routineChecks[id];
+      Sync.queue('routine_checks', Rows.routineCheck(id, block.projectId, day, at));
+    } else {
+      block.doneOn = done ? day : null;
+      block.doneAt = at;
+      Sync.queue('project_blocks', Rows.projectBlock(block));
+    }
+    this.save();
   },
 
   // Today and Long term: checked items stay for the rest of their day and
@@ -1338,12 +1517,26 @@ function orderedTodos(list) {
   return [...items.filter((t) => t.doneOn).sort(byLatestDone), ...open];
 }
 
+// A list's rows in order. "Today" also has the projects' tasks for today
+// (see Projects): checked ones among the checked to-dos, latest first, the
+// open ones after the open to-dos.
+function listEntries(list) {
+  const todos = orderedTodos(list).map((item) => ({ key: item.id, item, done: !!item.doneOn, at: item.doneAt }));
+  if (list !== 'today') return todos;
+  const tasks = projectTodayTasks().map((task) => ({ key: `p:${task.block.id}`, task, done: task.done, at: task.at }));
+  const done = [...todos, ...tasks].filter((e) => e.done)
+    .sort((a, b) => (b.at || '').localeCompare(a.at || ''));
+  return [...done, ...todos.filter((e) => !e.done), ...tasks.filter((e) => !e.done)];
+}
+
+function renderTodoList(list) {
+  todoUl(list).replaceChildren(...listEntries(list).map((e) => (e.item ? createTodo(list, e.item) : createProjectTodo(e.task))));
+}
+
 function renderTodos() {
   Store.purgeTodos(currentDay);
   Store.updateGoals();
-  for (const list of [...TASK_LISTS, ...MUST_LISTS]) {
-    todoUl(list).replaceChildren(...orderedTodos(list).map((item) => createTodo(list, item)));
-  }
+  for (const list of [...TASK_LISTS, ...MUST_LISTS]) renderTodoList(list);
   renderGoals();
 }
 
@@ -1362,6 +1555,14 @@ function pinnedCount(ul) {
   return n;
 }
 
+// Today: the rows before the projects' open tasks at the bottom
+function todoCount(ul) {
+  let n = ul.children.length;
+  const isOpenTask = (li) => li.classList.contains('todo--project') && !li.classList.contains('is-done');
+  while (n && isOpenTask(ul.children[n - 1])) n--;
+  return n;
+}
+
 // Must-Be: the open items before the checked ones at the bottom
 function openCount(ul) {
   let n = 0;
@@ -1373,6 +1574,7 @@ function createTodo(list, item) {
   const li = document.createElement('li');
   li.className = `todo${item.doneOn ? ' is-done' : ''}`;
   li.dataset.id = item.id;
+  li.dataset.key = item.id;
   li.innerHTML = `
     <button class="check check--sm" type="button">${CHECK_SVG}</button>
     <span class="todo__text"></span>`;
@@ -1387,7 +1589,7 @@ function createTodo(list, item) {
     drag: () => !li.classList.contains('is-done') && {
       el: li,
       min: isMust(list) ? 0 : pinnedCount(li.parentElement),
-      max: isMust(list) ? openCount(li.parentElement) : undefined,
+      max: isMust(list) ? openCount(li.parentElement) : todoCount(li.parentElement),
       onDrop: (ids) => Store.reposition(list, li.dataset.id, ids),
     },
   });
@@ -1416,8 +1618,8 @@ function toggleTodo(li, list) {
 function placeTodos(list) {
   if (Drag.active) return; // the drop puts everything in place
   const ul = todoUl(list);
-  const byId = new Map([...ul.children].map((li) => [li.dataset.id, li]));
-  const nodes = orderedTodos(list).map((t) => byId.get(t.id)).filter(Boolean);
+  const byKey = new Map([...ul.children].map((li) => [li.dataset.key, li]));
+  const nodes = listEntries(list).map((e) => byKey.get(e.key)).filter(Boolean);
   flip(() => reorderChildren(ul, nodes), () => [...ul.children]);
 }
 
@@ -1539,8 +1741,9 @@ function initTodos() {
       openAddInput(addEl, (text) => {
         const ul = todoUl(list);
         const li = createTodo(list, Store.addTodo(list, text));
-        // Must-Be: above the checked items at the bottom
-        ul.insertBefore(li, isMust(list) ? ul.children[openCount(ul)] || null : null);
+        // Must-Be: above the checked items at the bottom. Today: above the
+        // projects' tasks.
+        ul.insertBefore(li, ul.children[isMust(list) ? openCount(ul) : todoCount(ul)] || null);
       });
     });
   }
@@ -1603,27 +1806,33 @@ function createGoal(goal) {
     <div class="goal__head" role="button">
       <span class="goal__chevron">${CHEVRON_SVG}</span>
       <span class="goal__title todo__text"></span>
+      <button class="chip goal__link" type="button" hidden>See the project ${CHEVRON_SVG}</button>
     </div>
     <div class="goal__body">
       <ul class="goal__blocks"></ul>
       <div class="todo-add goal__add" data-label="add a note"></div>
     </div>`;
   updateGoal(li);
-  li.querySelector('.goal__blocks').replaceChildren(...Store.blocks(goal.id).map((b) => createBlock(li, b)));
+  const host = goalHost(li);
+  host.ul.replaceChildren(...Store.blocks(goal.id).map(host.create));
 
   const addEl = li.querySelector('.goal__add');
   renderAddButton(addEl);
   addEl.addEventListener('click', (e) => {
     if (!e.target.closest('.todo-add__btn')) return;
-    const blocks = li.querySelectorAll('.goal__blocks > .block[data-id]');
-    openLine(li, blocks[blocks.length - 1] || null);
+    openLine(host, lastBlock(host));
   });
 
   const head = li.querySelector('.goal__head');
   attachPressGestures(head, {
     inputSelector: '.todo__input',
     onLongPress: () => openGoalEditor(li),
-    onClick: () => {
+    onClick: (e) => {
+      const link = e.target.closest('.goal__link');
+      if (link) {
+        showProject(link.dataset.project);
+        return;
+      }
       Store.setGoalOpen(goal.id, !Store.isGoalOpen(goal.id));
       updateGoal(li);
     },
@@ -1643,6 +1852,14 @@ function updateGoal(li) {
   li.classList.toggle('is-done', !!goal.doneOn);
   li.classList.toggle('is-open', open);
   li.querySelector('.goal__title').textContent = goal.text;
+  // "SEE THE PROJECT" when a project links to this goal
+  const project = Store.data.projects.find((p) => p.goalId === goal.id);
+  const link = li.querySelector('.goal__link');
+  link.hidden = !project;
+  if (project) {
+    link.dataset.project = project.id;
+    link.setAttribute('aria-label', `See the project ${project.name}`);
+  }
   const head = li.querySelector('.goal__head');
   head.setAttribute('aria-expanded', String(open));
   head.setAttribute('aria-label', `${goal.text}${goal.doneOn ? ', done' : ''}`);
@@ -1689,7 +1906,43 @@ function openGoalEditor(li) {
   });
 }
 
-function createBlock(goalLi, item) {
+// Goals and projects share the Notion-like lines below. A host tells them
+// where the blocks live and how to store them:
+//   el, ul       the goal/project element and its list of blocks
+//   hint         the placeholder of a new line
+//   parse(raw, item), source(item)
+//                typed line -> { type, weight, text, … } and back (item =
+//                the block being edited, or none for a new line)
+//   get(id), add(block) -> item, update(id, block), remove(id),
+//   reposition(id, ids), create(item) -> li
+//   changed(delay)  after blocks were added, edited, checked or removed
+function goalHost(goalLi) {
+  if (goalLi._host) return goalLi._host;
+  const host = {
+    el: goalLi,
+    ul: goalLi.querySelector('.goal__blocks'),
+    hint: LINE_HINT,
+    parse: parseBlock,
+    source: blockSource,
+    get: (id) => Store.todo('goals', id),
+    add: (block) => Store.addTodo('goals', block.text, {
+      parentId: goalLi.dataset.id, type: block.type, weight: block.weight,
+    }),
+    update: (id, block) => {
+      const fields = { ...block };
+      if (block.type !== 'task') Object.assign(fields, { doneOn: null, doneAt: null });
+      Store.updateTodo('goals', id, fields);
+    },
+    remove: (id) => Store.removeTodo('goals', id),
+    reposition: (id, ids) => Store.reposition('goals', id, ids),
+    create: (item) => createBlock(host, item),
+    changed: (delay) => refreshGoal(goalLi, delay),
+  };
+  goalLi._host = host;
+  return host;
+}
+
+function createBlock(host, item) {
   const li = document.createElement('li');
   const task = item.type === 'task';
   li.className = `block block--${item.type}${item.weight === 'regular' ? ' block--regular' : ''}` +
@@ -1702,40 +1955,43 @@ function createBlock(goalLi, item) {
   if (task) updateTodoLabel(li, item);
   attachPressGestures(li, {
     inputSelector: '.todo__input',
-    onLongPress: () => openBlockEditor(goalLi, li),
+    onLongPress: () => openBlockEditor(host, li),
     onClick: (e) => {
-      if (task && e.target.closest('.check')) toggleBlock(goalLi, li);
+      if (task && e.target.closest('.check')) toggleBlock(host, li);
     },
     drag: () => !li.classList.contains('is-done') && {
       el: li,
-      onDrop: (ids) => Store.reposition('goals', item.id, ids),
+      onDrop: (ids) => host.reposition(item.id, ids),
     },
   });
   return li;
 }
 
-// The goal's blocks in screen order (lines being typed have no id yet)
-function blockIds(goalLi) {
-  return [...goalLi.querySelectorAll('.goal__blocks > .block[data-id]')].map((b) => b.dataset.id);
+// The host's blocks in screen order (lines being typed have no id yet)
+function blockIds(host) {
+  return [...host.ul.querySelectorAll(':scope > .block[data-id]')].map((b) => b.dataset.id);
+}
+
+function lastBlock(host) {
+  const blocks = host.ul.querySelectorAll(':scope > .block[data-id]');
+  return blocks[blocks.length - 1] || null;
 }
 
 // Saves a parsed line as a new block just before `beforeEl` (the line input)
-function insertBlock(goalLi, beforeEl, block) {
-  const item = Store.addTodo('goals', block.text, {
-    parentId: goalLi.dataset.id, type: block.type, weight: block.weight,
-  });
-  beforeEl.before(createBlock(goalLi, item));
-  Store.reposition('goals', item.id, blockIds(goalLi));
-  refreshGoal(goalLi);
+function insertBlock(host, beforeEl, block) {
+  const item = host.add(block);
+  beforeEl.before(host.create(item));
+  host.reposition(item.id, blockIds(host));
+  host.changed();
 }
 
-function toggleBlock(goalLi, li) {
-  const item = Store.todo('goals', li.dataset.id);
+function toggleBlock(host, li) {
+  const item = host.get(li.dataset.id);
   if (!item) return;
   Store.setTodoDone('goals', item.id, !item.doneOn);
   li.classList.toggle('is-done', !!item.doneOn);
   updateTodoLabel(li, item);
-  refreshGoal(goalLi, COMPLETE_DELAY_MS);
+  host.changed(COMPLETE_DELAY_MS);
 }
 
 /* ----- Writing lines (Notion-like) -----
@@ -1754,9 +2010,9 @@ const LINE_HINT = 'Text · # bold · [] task';
 
 const continuation = (block) => (block.type === 'task' ? '[] ' : '');
 
-function createLineInput(value) {
+function createLineInput(value, hint = LINE_HINT) {
   const input = createTodoInput(value);
-  input.placeholder = LINE_HINT;
+  input.placeholder = hint;
   input.setAttribute('enterkeyhint', 'enter');
   input.setAttribute('aria-label', 'Note');
   return input;
@@ -1791,40 +2047,40 @@ function attachLineKeys(input, keys) {
   });
 }
 
-function closeLineIn(goalLi, li) {
+function closeLineIn(host, li) {
   li.remove();
-  goalLi.classList.toggle('is-writing', !!goalLi.querySelector('.block--line'));
+  host.el.classList.toggle('is-writing', !!host.ul.querySelector('.block--line'));
 }
 
 // A new line after prevEl (a block, or null for the top). Returns
 // { paste(lines) } so an edited block can hand pasted lines over.
-function openLine(goalLi, prevEl, value = '') {
-  const existing = goalLi.querySelector('.block--line');
+function openLine(host, prevEl, value = '') {
+  const existing = host.ul.querySelector('.block--line');
   if (existing && !prevEl) {
     focusEnd(existing.querySelector('input'));
     return null;
   }
   const li = document.createElement('li');
   li.className = 'block block--line';
-  const input = createLineInput(value);
+  const input = createLineInput(value, host.hint);
   li.appendChild(input);
   if (prevEl) prevEl.after(li);
-  else goalLi.querySelector('.goal__blocks').prepend(li);
-  goalLi.classList.add('is-writing');
+  else host.ul.prepend(li);
+  host.el.classList.add('is-writing');
   focusEnd(input); // inside the tap or key press, so iOS shows the keyboard
 
   let closed = false;
   const close = () => {
     if (closed) return;
     closed = true;
-    closeLineIn(goalLi, li);
+    closeLineIn(host, li);
   };
   const paste = (lines) => {
     let last = null;
     for (const line of lines) {
-      const block = parseBlock(line);
+      const block = host.parse(line);
       if (!block.text) continue;
-      insertBlock(goalLi, li, block);
+      insertBlock(host, li, block);
       last = block;
     }
     input.value = last ? continuation(last) : '';
@@ -1837,16 +2093,16 @@ function openLine(goalLi, prevEl, value = '') {
         close();
         return;
       }
-      const block = parseBlock(input.value);
-      if (block.text) insertBlock(goalLi, li, block);
+      const block = host.parse(input.value);
+      if (block.text) insertBlock(host, li, block);
       input.value = block.text ? continuation(block) : ''; // bare prefix: dropped
       focusEnd(input);
     },
     backspace: () => {
       const prev = li.previousElementSibling;
       closed = true; // the blur below must not save
-      if (prev && prev.dataset.id) openBlockEditor(goalLi, prev);
-      closeLineIn(goalLi, li);
+      if (prev && prev.dataset.id) openBlockEditor(host, prev);
+      closeLineIn(host, li);
     },
     paste,
     escape: close,
@@ -1854,8 +2110,8 @@ function openLine(goalLi, prevEl, value = '') {
   // Tapping outside keeps what was typed
   input.addEventListener('blur', () => {
     if (closed) return;
-    const block = parseBlock(input.value);
-    if (block.text) insertBlock(goalLi, li, block);
+    const block = host.parse(input.value);
+    if (block.text) insertBlock(host, li, block);
     close();
   });
   return { paste };
@@ -1864,12 +2120,12 @@ function openLine(goalLi, prevEl, value = '') {
 // Editing shows the prefix, so the type can be changed by adding or
 // removing it. A task that becomes text loses its checkmark. Clearing the
 // line and saving deletes the block.
-function openBlockEditor(goalLi, li) {
+function openBlockEditor(host, li) {
   if (li.querySelector('.todo__input')) return;
-  const item = Store.todo('goals', li.dataset.id);
+  const item = host.get(li.dataset.id);
   if (!item) return;
   const textEl = li.querySelector('.todo__text');
-  const input = createLineInput(blockSource(item));
+  const input = createLineInput(host.source(item), host.hint);
   textEl.hidden = true;
   li.classList.add('is-editing');
   textEl.after(input);
@@ -1883,17 +2139,15 @@ function openBlockEditor(goalLi, li) {
     textEl.hidden = false;
     li.classList.remove('is-editing');
     if (!save) return;
-    const block = parseBlock(input.value);
+    const block = host.parse(input.value, item);
     if (!block.text) {
-      Store.removeTodo('goals', item.id);
+      host.remove(item.id);
       li.remove();
     } else {
-      const fields = { ...block };
-      if (block.type !== 'task') Object.assign(fields, { doneOn: null, doneAt: null });
-      Store.updateTodo('goals', item.id, fields);
-      li.replaceWith(createBlock(goalLi, item));
+      host.update(item.id, block);
+      li.replaceWith(host.create(host.get(item.id)));
     }
-    refreshGoal(goalLi);
+    host.changed();
   };
 
   attachLineKeys(input, {
@@ -1902,29 +2156,598 @@ function openBlockEditor(goalLi, li) {
         finish(true); // deletes the block
         return;
       }
-      const block = parseBlock(input.value);
+      const block = host.parse(input.value, item);
       if (!block.text) {
         input.value = ''; // bare prefix: dropped
         return;
       }
-      openLine(goalLi, li, continuation(block));
+      openLine(host, li, continuation(block));
       finish(true);
     },
     backspace: () => {
       const prev = li.previousElementSibling;
-      if (prev && prev.dataset.id) openBlockEditor(goalLi, prev);
+      if (prev && prev.dataset.id) openBlockEditor(host, prev);
       finish(true); // empty: deletes this block
     },
     // This block takes the first line, the rest become new blocks after it
     paste: ([first, ...rest]) => {
       input.value = first;
-      const line = openLine(goalLi, li);
+      const line = openLine(host, li);
       finish(true);
       line.paste(rest);
     },
     escape: () => finish(false),
   });
   input.addEventListener('blur', () => finish(true));
+}
+
+/* ---------- Projects (design/Projects PERSONAL.jpg, … cloused.jpg) ----------
+   Personal and Work each have their own list of yellow project cards.
+   Tap a title to open or close its card (remembered on this device); long
+   press it to edit the name, subtitle, deadline and linked goal, or to
+   delete the project. Inside are Notion-like lines, as in Goals:
+     "# Vocabulary"           a section (shows its % of one-off tasks done)
+     "[] Health @today"       a task; the "@…" at the end becomes a chip:
+                              @tomorrow, @wed, @9.12, @9 dec (one-off) or
+                              @daily, @mon fri (a ROUTINE, see projects.js)
+     anything else            a plain line
+   A routine's checkbox is today's only; its % is for this week. Tapping a
+   date chip changes or removes the date. A closed card shows what's due
+   today (or the next dated tasks). Projects' tasks for today also show up
+   in the To Do "Today" list, both ways in sync. */
+
+const PROJECT_KINDS = ['personal', 'work'];
+const PROJECT_HINT = 'Text · # section · [] task @mon';
+
+const projectList = (kind) => document.querySelector(`.project-list[data-kind="${kind}"]`);
+const projectChecks = (id) => Store.checks(id);
+const projectStats = (id) => Projects.stats(Store.pblocks(id), projectChecks, currentDay);
+
+// Unfinished ones in their order, then the finished ones
+function orderedProjects(kind) {
+  const all = Store.projects(kind).map((p) => ({ p, finished: projectStats(p.id).finished }));
+  return [...all.filter((x) => !x.finished), ...all.filter((x) => x.finished)].map((x) => x.p);
+}
+
+function renderProjects() {
+  const ids = new Set(Store.data.projects.map((p) => p.id));
+  Store.data.ui.openProjects = Store.data.ui.openProjects.filter((id) => ids.has(id));
+  for (const kind of PROJECT_KINDS) projectList(kind).replaceChildren(...orderedProjects(kind).map(createProject));
+}
+
+function projectCard(id) {
+  return document.querySelector(`.project[data-id="${id}"]`);
+}
+
+function createProject(project) {
+  const li = document.createElement('li');
+  li.className = 'project';
+  li.dataset.id = project.id;
+  li.innerHTML = `
+    <div class="project__head" role="button">
+      <h3 class="project__title"></h3>
+      <p class="project__meta"><span class="project__left"></span><span class="project__pct"></span></p>
+    </div>
+    <div class="project__open">
+      <div class="project__sub">
+        <p class="project__subtitle"></p>
+        <div class="todo-add project__add" data-label="add something"></div>
+      </div>
+      <ul class="project__blocks"></ul>
+      <div class="project__routines">
+        <h4 class="project__label">Routines</h4>
+        <ul class="routine-list"></ul>
+      </div>
+      <div class="project__general">
+        <p class="meter-row meter-row--general"><span>In general</span><span class="meter-row__pct"></span></p>
+        <span class="meter"><span class="meter__fill"></span></span>
+      </div>
+    </div>
+    <div class="project__closed">
+      <span class="chip project__when"></span>
+      <ul class="project__today"></ul>
+      <div class="todo-add project__add" data-label="add something"></div>
+      <span class="meter"><span class="meter__fill"></span></span>
+    </div>`;
+  const host = projectHost(li);
+  host.ul.replaceChildren(...Store.pblocks(project.id).map(host.create));
+
+  for (const addEl of li.querySelectorAll('.project__add')) {
+    renderAddButton(addEl);
+    addEl.addEventListener('click', (e) => {
+      if (!e.target.closest('.todo-add__btn')) return;
+      // Writes at the end of the project; a closed card opens for it
+      if (!Store.isProjectOpen(project.id)) {
+        Store.setProjectOpen(project.id, true);
+        updateProject(li);
+      }
+      openLine(host, lastBlock(host));
+    });
+  }
+
+  attachPressGestures(li.querySelector('.project__head'), {
+    inputSelector: '.todo__input',
+    onLongPress: () => openProjectSheet({ id: project.id }),
+    onClick: () => {
+      Store.setProjectOpen(project.id, !Store.isProjectOpen(project.id));
+      updateProject(li);
+    },
+  });
+
+  // The closed card's tasks for today
+  li.querySelector('.project__today').addEventListener('click', (e) => {
+    const check = e.target.closest('.check');
+    if (!check) return;
+    const id = check.closest('li').dataset.id;
+    const block = Store.pblock(id);
+    if (!block) return;
+    Store.setPTaskDone(id, !Store.isPTaskDone(block));
+    projectChanged(li, COMPLETE_DELAY_MS);
+  });
+
+  li._finished = projectStats(project.id).finished;
+  updateProject(li);
+  return li;
+}
+
+function projectHost(li) {
+  if (li._host) return li._host;
+  const projectId = li.dataset.id;
+  const host = {
+    el: li,
+    ul: li.querySelector('.project__blocks'),
+    hint: PROJECT_HINT,
+    parse: parseProjectBlock,
+    source: projectBlockSource,
+    get: (id) => Store.pblock(id),
+    add: (block) => Store.addPBlock(projectId, block),
+    update: (id, block) => {
+      const fields = { ...block };
+      // Only a one-off task keeps a check: a line or a routine loses it
+      if (block.type !== 'task' || block.repeat) Object.assign(fields, { doneOn: null, doneAt: null });
+      Store.updatePBlock(id, fields);
+    },
+    remove: (id) => Store.removePBlock(id),
+    reposition: (id, ids) => {
+      Store.repositionPBlock(id, ids);
+      projectChanged(li);
+    },
+    create: (item) => createProjectBlock(host, item),
+    changed: (delay) => projectChanged(li, delay),
+  };
+  li._host = host;
+  return host;
+}
+
+// Like parseBlock, and a task's "@…" date becomes due/repeat. Editing a
+// task shows its date as "@9 dec": left as it was, the date stays exactly
+// the same (a past date isn't moved to next year).
+function parseProjectBlock(raw, item = null) {
+  const block = { ...parseBlock(raw), due: null, repeat: null };
+  if (block.type !== 'task') return block;
+  const split = Projects.splitDate(block.text, currentDay);
+  block.text = split.text;
+  const unchanged = item && split.spec !== null &&
+    `@${split.spec}`.toLowerCase() === Projects.dateSource(item, currentDay).toLowerCase();
+  block.due = unchanged ? item.due : split.due;
+  block.repeat = unchanged ? item.repeat : split.repeat;
+  return block;
+}
+
+function projectBlockSource(item) {
+  const date = item.type === 'task' ? Projects.dateSource(item, currentDay) : '';
+  return date ? `${blockSource(item)} ${date}` : blockSource(item);
+}
+
+function createProjectBlock(host, item) {
+  const li = document.createElement('li');
+  const task = item.type === 'task';
+  const heading = Projects.isHeading(item);
+  li.className = `block pblock block--${item.type}${heading ? ' block--regular' : ''}`;
+  li.dataset.id = item.id;
+  li.innerHTML = `${task ? `<button class="check check--xs" type="button">${CHECK_SVG}</button>` : ''}
+    <span class="pblock__body"><span class="todo__text"></span>${task ? '<button class="chip pblock__chip" type="button" hidden></button>' : ''}${heading ? '<span class="pblock__pct"></span>' : ''}</span>`;
+  li.querySelector('.todo__text').textContent = item.text;
+  paintProjectBlock(li, item);
+  attachPressGestures(li, {
+    inputSelector: '.todo__input',
+    onLongPress: () => openBlockEditor(host, li),
+    onClick: (e) => {
+      if (!task) return;
+      if (e.target.closest('.check')) toggleProjectBlock(host, li);
+      else if (e.target.closest('.pblock__chip')) openDatePicker(host, li);
+    },
+    drag: () => ({ el: li, onDrop: (ids) => host.reposition(item.id, ids) }),
+  });
+  return li;
+}
+
+// What changes with checks and days: done, the chip, a section's %
+function paintProjectBlock(li, item, stats = null) {
+  if (item.type === 'task') {
+    const done = Store.isPTaskDone(item);
+    li.classList.toggle('is-done', done);
+    li.classList.toggle('is-routine', !!item.repeat);
+    li.querySelector('.check').setAttribute('aria-label', `${done ? 'Uncheck' : 'Check'} ${item.text}`);
+    const chip = li.querySelector('.pblock__chip');
+    const label = Projects.chipLabel(item, currentDay);
+    chip.hidden = !label;
+    chip.textContent = label || '';
+    chip.classList.toggle('chip--dark', !item.repeat && !!item.due && item.due < currentDay && !item.doneOn);
+    if (label) chip.setAttribute('aria-label', `${label}: change the date`);
+  } else if (Projects.isHeading(item) && stats) {
+    const section = stats.sections[item.id];
+    li.querySelector('.pblock__pct').textContent = section && section.total ? ` · ${pct(section.pct)}` : '';
+  }
+}
+
+function toggleProjectBlock(host, li) {
+  const item = host.get(li.dataset.id);
+  if (!item) return;
+  Store.setPTaskDone(item.id, !Store.isPTaskDone(item));
+  host.changed(COMPLETE_DELAY_MS);
+}
+
+// After any change in a project: sections, numbers, chips, the closed
+// view, the To Do "Today" list; a project that got finished (or not)
+// moves once the checkmark has been seen.
+function projectChanged(li, delay = 0) {
+  Store.resection(li.dataset.id);
+  updateProject(li);
+  renderTodoList('today');
+  const finished = projectStats(li.dataset.id).finished;
+  if (finished !== li._finished) {
+    li._finished = finished;
+    placeProject(li, delay);
+  }
+}
+
+function placeProject(li, delay) {
+  clearTimeout(li._placeTimer);
+  li._placeTimer = setTimeout(() => {
+    if (!li.isConnected) return;
+    if (Drag.active || li.querySelector('.todo__input')) {
+      placeProject(li, 300);
+      return;
+    }
+    const project = Store.project(li.dataset.id);
+    if (!project) return;
+    const ul = projectList(project.kind);
+    const byId = new Map([...ul.children].map((x) => [x.dataset.id, x]));
+    const nodes = orderedProjects(project.kind).map((p) => byId.get(p.id)).filter(Boolean);
+    flip(() => reorderChildren(ul, nodes), () => [...ul.children, ul.nextElementSibling]);
+  }, delay);
+}
+
+function setMeter(meter, fraction) {
+  meter.firstElementChild.style.width = `${Math.round(Math.min(1, fraction) * 1000) / 10}%`;
+  meter.setAttribute('role', 'meter');
+  meter.setAttribute('aria-valuenow', String(Math.round(fraction * 100)));
+}
+
+function updateProject(li) {
+  const project = Store.project(li.dataset.id);
+  if (!project) return;
+  const blocks = Store.pblocks(project.id);
+  const stats = Projects.stats(blocks, projectChecks, currentDay);
+  const open = Store.isProjectOpen(project.id);
+  li.classList.toggle('is-open', open);
+  li.classList.toggle('is-finished', stats.finished);
+
+  // Header: title, days left, IN GENERAL %
+  li.querySelector('.project__title').textContent = project.name;
+  const head = li.querySelector('.project__head');
+  head.setAttribute('aria-expanded', String(open));
+  head.setAttribute('aria-label', `${project.name}${stats.finished ? ', finished' : ''}`);
+  const left = li.querySelector('.project__left');
+  const deadline = Projects.deadlineLabel(project.deadline, currentDay);
+  left.hidden = !deadline;
+  left.textContent = deadline ? deadline.text : '';
+  left.classList.toggle('is-overdue', !!(deadline && deadline.overdue));
+  li.querySelector('.project__pct').textContent = pct(stats.general);
+  const subtitle = li.querySelector('.project__subtitle');
+  subtitle.textContent = project.subtitle || '';
+
+  // Open: the blocks, then Routines and IN GENERAL
+  for (const bLi of li._host.ul.querySelectorAll(':scope > .pblock[data-id]')) {
+    const block = Store.pblock(bLi.dataset.id);
+    if (block) paintProjectBlock(bLi, block, stats);
+  }
+  li.querySelector('.project__routines').hidden = !stats.routines.length;
+  li.querySelector('.routine-list').replaceChildren(...stats.routines.map((r) => {
+    const row = document.createElement('li');
+    row.className = 'routine';
+    row.innerHTML = `<p class="meter-row"><span class="meter-row__name"></span><span class="meter-row__pct"></span></p>
+      <span class="meter"><span class="meter__fill"></span></span>`;
+    row.querySelector('.meter-row__name').textContent = r.text;
+    row.querySelector('.meter-row__pct').textContent = pct(r.pct);
+    setMeter(row.querySelector('.meter'), r.pct);
+    return row;
+  }));
+  li.querySelector('.meter-row--general .meter-row__pct').textContent = pct(stats.general);
+  for (const meter of li.querySelectorAll('.project__general .meter, .project__closed .meter')) {
+    setMeter(meter, stats.general);
+  }
+
+  // Closed: today's tasks, or else the next dated ones
+  let tasks = Projects.tasksFor(blocks, projectChecks, currentDay);
+  let when = 'Today';
+  if (!tasks.length) {
+    const next = Projects.nextTasks(blocks, currentDay);
+    tasks = next ? next.blocks.map((block) => ({ block, done: false })) : [];
+    when = next ? Projects.formatDate(next.due, currentDay) : null;
+  }
+  const whenEl = li.querySelector('.project__when');
+  whenEl.hidden = !when;
+  whenEl.textContent = when || '';
+  li.querySelector('.project__today').replaceChildren(...tasks.map(({ block, done }) => {
+    const row = document.createElement('li');
+    row.className = `ptoday${done ? ' is-done' : ''}`;
+    row.dataset.id = block.id;
+    row.innerHTML = `<button class="check check--xs" type="button">${CHECK_SVG}</button><span class="todo__text"></span>`;
+    row.querySelector('.todo__text').textContent = block.section ? `${block.text} // ${block.section}` : block.text;
+    row.querySelector('.check').setAttribute('aria-label', `${done ? 'Uncheck' : 'Check'} ${block.text}`);
+    return row;
+  }));
+}
+
+/* ----- A project's tasks in the To Do "Today" list ----- */
+
+// Every project's tasks for today: dated today, overdue (until done) and
+// routines due today. at = when it was checked, for the order.
+function projectTodayTasks() {
+  const out = [];
+  for (const kind of PROJECT_KINDS) {
+    for (const project of Store.projects(kind)) {
+      for (const t of Projects.tasksFor(Store.pblocks(project.id), projectChecks, currentDay, { withOverdue: true })) {
+        const checks = projectChecks(t.block.id);
+        const at = t.routine ? checks && checks[currentDay] : t.block.doneAt;
+        out.push({ ...t, project, at: at || null });
+      }
+    }
+  }
+  return out;
+}
+
+function createProjectTodo(task) {
+  const { block, project } = task;
+  const li = document.createElement('li');
+  li.className = `todo todo--project${task.done ? ' is-done' : ''}`;
+  li.dataset.key = `p:${block.id}`;
+  li.dataset.block = block.id;
+  li.innerHTML = `
+    <button class="check check--sm" type="button">${CHECK_SVG}</button>
+    <span class="todo__body"><span class="todo__text"></span><span class="chips"></span></span>`;
+  li.querySelector('.todo__text').textContent = block.text;
+  const chips = [project.name, block.section].filter(Boolean).map((text) => {
+    const chip = document.createElement('span');
+    chip.className = 'chip';
+    chip.textContent = text;
+    return chip;
+  });
+  if (task.overdue) {
+    const chip = document.createElement('span');
+    chip.className = 'chip chip--dark';
+    chip.textContent = Projects.formatDate(block.due, currentDay);
+    chips.push(chip);
+  }
+  li.querySelector('.chips').replaceChildren(...chips);
+  li.querySelector('.check').setAttribute('aria-label', `${task.done ? 'Uncheck' : 'Check'} ${block.text}`);
+  li.querySelector('.check').addEventListener('click', () => toggleProjectTodo(li));
+  return li;
+}
+
+// Checked here, checked in the project (and the other way round)
+function toggleProjectTodo(li) {
+  const block = Store.pblock(li.dataset.block);
+  if (!block) return;
+  const done = !Store.isPTaskDone(block);
+  Store.setPTaskDone(block.id, done);
+  li.classList.toggle('is-done', done);
+  li.querySelector('.check').setAttribute('aria-label', `${done ? 'Uncheck' : 'Check'} ${block.text}`);
+  const card = projectCard(block.projectId);
+  if (card) {
+    Store.resection(block.projectId);
+    updateProject(card);
+    const finished = projectStats(block.projectId).finished;
+    if (finished !== card._finished) {
+      card._finished = finished;
+      placeProject(card, 0);
+    }
+  }
+  const ul = todoUl('today');
+  clearTimeout(ul._placeTimer);
+  ul._placeTimer = setTimeout(() => placeTodos('today'), COMPLETE_DELAY_MS);
+}
+
+/* ----- Date chip: change or remove a task's date ----- */
+
+function closeDatePicker() {
+  const pop = document.querySelector('.date-pop');
+  if (pop) pop.remove();
+  document.removeEventListener('pointerdown', onDatePickerOutside, true);
+}
+
+function onDatePickerOutside(e) {
+  if (!e.target.closest('.date-pop') && !e.target.closest('.pblock__chip')) closeDatePicker();
+}
+
+function openDatePicker(host, li) {
+  closeDatePicker();
+  const item = host.get(li.dataset.id);
+  if (!item) return;
+  const pop = document.createElement('div');
+  pop.className = 'date-pop';
+  pop.setAttribute('role', 'dialog');
+  pop.setAttribute('aria-label', `Date of ${item.text}`);
+  pop.innerHTML = `
+    <label class="date-pop__btn">${item.repeat || !item.due ? 'Pick a date' : 'Change date'}
+      <input class="date-pop__input" type="date"></label>
+    <button class="date-pop__btn date-pop__btn--remove" type="button">${item.repeat ? 'Stop repeating' : 'Remove date'}</button>`;
+  const input = pop.querySelector('input');
+  input.value = item.due || currentDay;
+  const apply = (fields) => {
+    closeDatePicker();
+    host.update(item.id, { ...item, ...fields });
+    li.replaceWith(host.create(host.get(item.id)));
+    host.changed();
+  };
+  input.addEventListener('change', () => {
+    if (input.value) apply({ due: input.value, repeat: null });
+    else apply({ due: null, repeat: null }); // cleared in the picker
+  });
+  pop.querySelector('.date-pop__btn--remove').addEventListener('click', () => apply({ due: null, repeat: null }));
+
+  // Under the chip (above it near the bottom of the screen)
+  document.body.appendChild(pop);
+  const chip = li.querySelector('.pblock__chip').getBoundingClientRect();
+  const width = pop.offsetWidth;
+  const height = pop.offsetHeight;
+  const below = chip.bottom + 6 + height < window.innerHeight - 60;
+  pop.style.left = `${Math.max(8, Math.min(chip.left, window.innerWidth - width - 8))}px`;
+  pop.style.top = `${below ? chip.bottom + 6 : chip.top - 6 - height}px`;
+  document.addEventListener('pointerdown', onDatePickerOutside, true);
+  // Straight to the calendar where the browser allows it (inside the tap)
+  try {
+    input.showPicker();
+  } catch (err) { /* the "Change date" button opens it */ }
+}
+
+/* ----- Add / edit a project (a sheet over the screen) ----- */
+
+const sheet = {
+  el: document.querySelector('.sheet'),
+  form: document.querySelector('.sheet__form'),
+  kind: 'personal',
+  id: null, // the project being edited; null = a new one
+  armed: false, // "Delete" was tapped once
+};
+
+function openProjectSheet({ id = null, kind = 'personal' }) {
+  const project = id && Store.project(id);
+  const f = sheet.form;
+  sheet.id = project ? project.id : null;
+  sheet.kind = project ? project.kind : kind;
+  sheet.armed = false;
+  f.querySelector('.sheet__title').textContent = project ? 'Edit project' : 'New project';
+  f.elements.name.value = project ? project.name : '';
+  f.elements.subtitle.value = project ? project.subtitle || '' : '';
+  setSheetDeadline(project ? project.deadline : null);
+  for (const el of f.querySelectorAll('[data-edit]')) el.hidden = !project;
+  const select = f.elements.goal;
+  select.replaceChildren(new Option('None', ''), ...orderedGoals().map((g) => new Option(g.text, g.id)));
+  select.value = project && project.goalId && Store.todo('goals', project.goalId) ? project.goalId : '';
+  const del = f.querySelector('.sheet__delete');
+  del.textContent = 'Delete project';
+  del.classList.remove('is-armed');
+  sheet.el.hidden = false;
+  if (!project) f.elements.name.focus(); // inside the tap, so iOS shows the keyboard
+}
+
+function closeProjectSheet() {
+  if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+  sheet.el.hidden = true;
+}
+
+// null = no deadline
+function setSheetDeadline(date) {
+  const f = sheet.form;
+  f.elements.deadline.value = date || '';
+  const none = f.querySelector('.sheet__none');
+  none.classList.toggle('is-on', !date);
+  none.setAttribute('aria-pressed', String(!date));
+  f.querySelector('.sheet__date').classList.toggle('is-empty', !date);
+  f.querySelector('.sheet__date-text').textContent = date ? Projects.formatDate(date, currentDay) : 'Pick a date';
+}
+
+function saveProjectSheet() {
+  const f = sheet.form;
+  const name = f.elements.name.value.trim();
+  if (!name) {
+    f.elements.name.focus();
+    f.elements.name.classList.add('is-missing');
+    return;
+  }
+  const fields = {
+    name,
+    subtitle: f.elements.subtitle.value.trim(),
+    deadline: f.elements.deadline.value || null,
+  };
+  if (sheet.id) {
+    Store.updateProject(sheet.id, { ...fields, goalId: f.elements.goal.value || null });
+    const card = projectCard(sheet.id);
+    if (card) updateProject(card);
+  } else {
+    const project = Store.addProject(sheet.kind, fields);
+    const ul = projectList(sheet.kind);
+    // Before the finished ones at the end
+    const firstFinished = [...ul.children].find((x) => x.classList.contains('is-finished'));
+    ul.insertBefore(createProject(project), firstFinished || null);
+  }
+  closeProjectSheet();
+  renderGoals(); // "SEE THE PROJECT" chips
+  renderTodoList('today'); // project names on the chips
+}
+
+function deleteFromSheet() {
+  const del = sheet.form.querySelector('.sheet__delete');
+  if (!sheet.armed) {
+    sheet.armed = true;
+    del.textContent = 'Tap again to delete';
+    del.classList.add('is-armed');
+    return;
+  }
+  const card = projectCard(sheet.id);
+  Store.removeProject(sheet.id);
+  if (card) card.remove();
+  closeProjectSheet();
+  renderGoals();
+  renderTodoList('today');
+}
+
+// "SEE THE PROJECT" on a goal: open the project and scroll to it
+function showProject(id) {
+  const project = Store.project(id);
+  if (!project) return;
+  showScreen('projects');
+  showPageTab('projects', project.kind);
+  Store.setProjectOpen(id, true);
+  const card = projectCard(id);
+  if (!card) return;
+  updateProject(card);
+  const screen = document.getElementById('projects');
+  const top = card.getBoundingClientRect().top - screen.getBoundingClientRect().top + screen.scrollTop;
+  screen.scrollTop = Math.max(0, top - 60);
+}
+
+function initProjects() {
+  for (const kind of PROJECT_KINDS) {
+    const addEl = document.querySelector(`.project-add[data-kind="${kind}"]`);
+    renderAddButton(addEl);
+    addEl.addEventListener('click', (e) => {
+      if (e.target.closest('.todo-add__btn')) openProjectSheet({ kind });
+    });
+  }
+  const f = sheet.form;
+  f.addEventListener('submit', (e) => {
+    e.preventDefault();
+    saveProjectSheet();
+  });
+  f.elements.name.addEventListener('input', () => f.elements.name.classList.remove('is-missing'));
+  f.elements.deadline.addEventListener('change', () => setSheetDeadline(f.elements.deadline.value || null));
+  f.querySelector('.sheet__none').addEventListener('click', () => setSheetDeadline(null));
+  f.querySelector('.sheet__cancel').addEventListener('click', closeProjectSheet);
+  f.querySelector('.sheet__delete').addEventListener('click', deleteFromSheet);
+  sheet.el.addEventListener('click', (e) => {
+    if (e.target === sheet.el) closeProjectSheet(); // the backdrop
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape') return;
+    if (!sheet.el.hidden) closeProjectSheet();
+    closeDatePicker();
+  });
+  // The screen scrolls under an open date picker: close it
+  for (const screen of document.querySelectorAll('.screen')) screen.addEventListener('scroll', closeDatePicker, { passive: true });
 }
 
 /* ---------- Drag and drop ----------
@@ -2792,9 +3615,9 @@ function initLogin() {
 
 // Pulled changes: re-render, but not under an open editor
 function onRemoteChange() {
-  const editing = document.activeElement && document.activeElement.matches('input');
+  const editing = document.activeElement && document.activeElement.matches('input, select');
   const pressing = Drag.active || document.querySelector('.is-held');
-  if (editing || pressing || !els.login.hidden) {
+  if (editing || pressing || !els.login.hidden || !sheet.el.hidden || document.querySelector('.date-pop')) {
     setTimeout(onRemoteChange, 1000);
     return;
   }
@@ -2803,6 +3626,7 @@ function onRemoteChange() {
   renderWeek();
   renderStats();
   renderTodos();
+  renderProjects();
   renderTrackers();
 }
 
@@ -2822,6 +3646,7 @@ function renderAll() {
   renderWeek();
   renderStats();
   renderTodos();
+  renderProjects();
   renderTrackers({ scroll: true });
 }
 
@@ -2871,6 +3696,7 @@ showLogin(!Auth.session);
 initGrid();
 initStats();
 initTodos();
+initProjects();
 initTrackers();
 initPageTabs();
 initTabs();

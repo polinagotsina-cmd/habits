@@ -19,7 +19,7 @@
 
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Serif&family=Inter:wght@300;400;500&display=swap">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Serif&family=Inter:ital,wght@0,300;0,400;0,500;1,400&display=swap">
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
@@ -219,12 +219,20 @@
       </div>
     </header>
 
-    <!-- Personal projects come here later -->
-    <div id="panel-personal" class="page-panel" role="tabpanel" data-panel="personal"></div>
+    <!-- Project cards: tap a title to open, long press to edit -->
+    <div id="panel-personal" class="page-panel" role="tabpanel" data-panel="personal">
+      <section class="projects" aria-label="Personal projects">
+        <ul class="project-list" data-kind="personal"></ul>
+        <div class="todo-add project-add" data-kind="personal" data-label="add a project"></div>
+      </section>
+    </div>
 
-    <!-- One square = one message: empty -> sent -> replied -> empty -->
     <div id="panel-work" class="page-panel" role="tabpanel" data-panel="work" hidden>
-      <div class="work-projects"></div> <!-- work projects come here later -->
+      <section class="projects" aria-label="Work projects">
+        <ul class="project-list" data-kind="work"></ul>
+        <div class="todo-add project-add" data-kind="work" data-label="add a project"></div>
+      </section>
+      <!-- Clients. One square = one message: empty -> sent -> replied -> empty -->
       <section class="outreach" aria-labelledby="offers-heading">
         <h2 id="offers-heading" class="section-title">Offers</h2>
         <div class="outreach-grid" data-grid="offers"></div>
@@ -237,6 +245,34 @@
     </div>
   </main>
 
+  <!-- Add / edit a project -->
+  <div class="sheet" hidden>
+    <form class="sheet__form" novalidate aria-labelledby="sheet-title">
+      <h2 id="sheet-title" class="sheet__title">New project</h2>
+      <input class="login__input sheet__input" name="name" type="text" placeholder="Name"
+        autocomplete="off" enterkeyhint="next" aria-label="Name">
+      <input class="login__input sheet__input" name="subtitle" type="text" placeholder="Subtitle (optional)"
+        autocomplete="off" enterkeyhint="done" aria-label="Subtitle">
+      <p class="sheet__label">Deadline</p>
+      <div class="sheet__deadline">
+        <label class="sheet__date">
+          <span class="sheet__date-text">Pick a date</span>
+          <input name="deadline" type="date" aria-label="Deadline">
+        </label>
+        <button class="sheet__none" type="button">no deadline</button>
+      </div>
+      <label class="sheet__goal" data-edit>
+        <span class="sheet__label">Linked goal</span>
+        <select class="sheet__select" name="goal"></select>
+      </label>
+      <div class="sheet__actions">
+        <button class="sheet__cancel" type="button">Cancel</button>
+        <button class="login__button sheet__save" type="submit">Save</button>
+      </div>
+      <button class="sheet__delete" type="button" data-edit>Delete project</button>
+    </form>
+  </div>
+
   <!-- Bottom tab toggle -->
   <nav class="tabbar" aria-label="Screens">
     <button class="tab is-active" type="button" data-screen="habits" aria-pressed="true"><span class="tab__pill">Habits</span></button>
@@ -246,6 +282,7 @@
 
   <script src="stats.js"></script>
   <script src="trackers.js"></script>
+  <script src="projects.js"></script>
   <script src="sync.js"></script>
   <script src="app.js"></script>
 </body>

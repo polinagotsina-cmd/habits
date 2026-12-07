@@ -68,7 +68,7 @@ body {
   -webkit-touch-callout: none;
 }
 
-h1, h2, p, ul {
+h1, h2, h3, h4, p, ul {
   margin: 0;
   padding: 0;
 }
@@ -1735,4 +1735,671 @@ button {
   margin-top: 1px;
   font-size: 16px;
   line-height: 16px;
+}
+
+/* ---------- Chips (design/Projects PERSONAL.jpg, To Do List TO DO LIST upgrade.jpg) ----------
+   Filled orange: upcoming or today, not done. Outlined: done. Dark: overdue. */
+
+.chip {
+  display: inline-block;
+  flex: none;
+  padding: 0 5.5px;
+  border-radius: 999px;
+  background: var(--orange);
+  box-shadow: inset 0 0 0 1px var(--orange);
+  color: var(--cream);
+  font-size: 10.5px;
+  font-weight: 400;
+  line-height: 15px;
+  white-space: nowrap;
+  vertical-align: 1.5px;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.chip[hidden] {
+  display: none;
+}
+
+.chip--dark {
+  background: var(--text);
+  box-shadow: inset 0 0 0 1px var(--text);
+}
+
+.is-done .chip {
+  background: transparent;
+  color: var(--orange);
+}
+
+.is-done .chip--dark {
+  color: var(--text);
+}
+
+/* To Do "Today": a project's task with its project and section */
+.todo__body {
+  flex: 1;
+  min-width: 0;
+}
+
+.todo--project .todo__text {
+  flex: none;
+  margin-right: 6px;
+}
+
+.chips {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 3px;
+  vertical-align: 1px;
+}
+
+/* Goals: "SEE THE PROJECT ›" right after the title */
+.goal__head .goal__title {
+  flex: 0 1 auto;
+}
+
+.goal__link {
+  position: relative;
+  margin-left: 9px;
+  padding: 0 6px 0 7px;
+  font-size: 10.5px;
+  font-weight: 500;
+  line-height: 15px;
+  text-transform: uppercase;
+  vertical-align: 0;
+  touch-action: manipulation;
+}
+
+.goal__link svg {
+  width: 7px;
+  height: 7px;
+  margin-left: 1px;
+  vertical-align: 0;
+}
+
+/* 44px tap target */
+.goal__link::before {
+  content: "";
+  position: absolute;
+  inset: -14px -6px;
+}
+
+.goal__head.is-editing .goal__link {
+  display: none;
+}
+
+/* ---------- Projects ---------- */
+
+.projects {
+  width: min(339px, 100% - 32px);
+  margin: -15px auto 0; /* the first card starts 59px from the top */
+}
+
+.project-list {
+  list-style: none;
+}
+
+.project {
+  --surface: var(--yellow); /* behind a lifted (dragged) line */
+  margin-bottom: 12px;
+  padding: 12px 15px 12px;
+  border-radius: var(--card-radius);
+  background: var(--yellow);
+}
+
+.project.is-open {
+  padding-bottom: 13px;
+}
+
+.project__head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  touch-action: manipulation;
+  transition: transform 0.15s ease;
+}
+
+.project__head.is-pressing {
+  transform: scale(0.98);
+}
+
+.project__title {
+  min-width: 0;
+  font-family: var(--font-serif);
+  font-size: 49px;
+  font-weight: 400;
+  line-height: 46px;
+  letter-spacing: -0.03em;
+  overflow-wrap: anywhere;
+  text-decoration: line-through transparent;
+  text-decoration-thickness: 2px;
+  transition: color 0.15s ease, text-decoration-color 0.15s ease;
+}
+
+/* Finished: at the end of the list, struck through in orange */
+.project.is-finished .project__title {
+  color: var(--orange);
+  text-decoration-color: var(--orange);
+}
+
+.project__meta {
+  display: flex;
+  flex: none;
+  gap: 18px;
+  margin-top: 2px;
+  color: var(--orange);
+  font-size: 12px;
+  line-height: 15px;
+  white-space: nowrap;
+}
+
+.project__left[hidden] {
+  display: none;
+}
+
+.project__left.is-overdue {
+  color: var(--text);
+}
+
+.project:not(.is-open) > .project__open,
+.project.is-open > .project__closed {
+  display: none;
+}
+
+/* Open: subtitle, "+ add something" on the right */
+.project__sub {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 6px;
+}
+
+.project__subtitle {
+  min-width: 0;
+  font-size: 16px;
+  font-style: italic;
+  line-height: 20px;
+}
+
+.project__sub .project__add {
+  flex: none;
+  margin-top: 0;
+}
+
+.project__add .todo-add__btn {
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+}
+
+.project__sub .todo-add__btn {
+  padding: 4px 0 4px 12px;
+  margin: -4px 0;
+}
+
+/* The mockup's thin plus */
+.project__add .todo-add__plus,
+.project-add .todo-add__plus {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  margin-right: 3px;
+  background:
+    linear-gradient(currentColor, currentColor) center / 1px 100% no-repeat,
+    linear-gradient(currentColor, currentColor) center / 100% 1px no-repeat;
+  font-size: 0;
+  vertical-align: 0;
+}
+
+/* Lines: 16px, 19px apart; sections in orange with their % */
+.project__blocks {
+  list-style: none;
+  margin-top: 24px;
+}
+
+.project__blocks:empty {
+  margin-top: 0;
+}
+
+.pblock {
+  align-items: flex-start;
+  gap: 6px;
+  padding-top: 0;
+  font-size: 16px;
+  font-weight: 300;
+  line-height: 19px;
+}
+
+.pblock:first-child {
+  padding-top: 0;
+}
+
+.pblock.block--task {
+  font-weight: 400;
+}
+
+.pblock.block--regular {
+  color: var(--orange);
+  font-weight: 500;
+}
+
+.pblock + .pblock.block--regular,
+.block--line + .pblock.block--regular {
+  padding-top: 24px;
+}
+
+.pblock.block--regular + .block {
+  padding-top: 0;
+}
+
+.pblock .check--xs {
+  width: 13px;
+  height: 13px;
+  margin: 3px 0 0 4.5px;
+}
+
+.pblock .check--xs::before {
+  inset: -3px -6px -3px -20px;
+}
+
+.pblock__body {
+  flex: 1;
+  min-width: 0;
+}
+
+.pblock .todo__text {
+  flex: none;
+}
+
+.pblock__chip {
+  position: relative;
+  margin-left: 8px;
+  touch-action: manipulation;
+}
+
+/* Taller tap target, within the line */
+.pblock__chip::before {
+  content: "";
+  position: absolute;
+  inset: -3px -4px;
+}
+
+.pblock.is-editing .pblock__chip,
+.pblock.is-editing .pblock__pct {
+  display: none;
+}
+
+.pblock .todo__input,
+.project__blocks .block--line .todo__input {
+  display: block;
+  width: 100%;
+  margin: 0;
+  font-size: 16px;
+  line-height: 19px;
+  transform: none;
+}
+
+.project__blocks .block--line {
+  padding-left: 0;
+}
+
+/* Routines and IN GENERAL */
+.project__routines {
+  margin-top: 46px;
+}
+
+.project__routines[hidden] {
+  display: none;
+}
+
+.project__label {
+  margin: 0 0 6px;
+  color: var(--orange);
+  font-size: 16px;
+  font-weight: 500;
+  line-height: 19px;
+}
+
+.routine-list {
+  list-style: none;
+}
+
+.routine + .routine {
+  margin-top: 6px;
+}
+
+.routine .meter-row,
+.meter-row--general {
+  font-size: 14px;
+  line-height: 17px;
+}
+
+.meter-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 16px;
+  font-weight: 300;
+  line-height: 19px;
+}
+
+.meter-row__name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.meter-row__pct {
+  flex: none;
+  color: var(--orange);
+  font-size: 12px;
+  font-weight: 400;
+}
+
+/* A progress bar: an orange outline, filled from the left */
+.meter {
+  display: block;
+  height: 7.5px;
+  margin: 5px -1px 0;
+  border: 1px solid var(--orange);
+  border-radius: 999px;
+  overflow: hidden;
+}
+
+.meter__fill {
+  display: block;
+  width: 0;
+  height: 100%;
+  border-radius: 999px;
+  background: var(--orange);
+  transition: width 0.3s ease;
+}
+
+.project__general {
+  margin-top: 22px;
+}
+
+.project__routines[hidden] + .project__general {
+  margin-top: 36px;
+}
+
+.meter-row--general {
+  font-weight: 500;
+  text-transform: uppercase;
+}
+
+.meter-row--general .meter-row__pct {
+  color: var(--text);
+  font-size: 16px;
+  font-weight: 400;
+}
+
+/* Closed: "Today" (or the next date), its tasks, "+ add something", the bar */
+.project__when {
+  margin-top: 7px;
+  font-size: 11px;
+  line-height: 16px;
+  padding: 0 6px;
+}
+
+.project__today {
+  list-style: none;
+  margin-top: 5px;
+}
+
+.ptoday {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  font-size: 16px;
+  line-height: 19px;
+}
+
+.ptoday .check--xs {
+  width: 13px;
+  height: 13px;
+  margin: 3px 0 0;
+}
+
+.ptoday .check--xs::before {
+  inset: -3px -6px -3px -16px;
+}
+
+.ptoday.is-done .check {
+  border-color: var(--orange);
+  background: var(--orange);
+}
+
+.ptoday.is-done .check svg {
+  opacity: 1;
+  transform: scale(1);
+}
+
+.ptoday.is-done .todo__text {
+  color: var(--orange);
+  text-decoration-color: var(--orange);
+}
+
+.project__closed .project__add {
+  margin-top: 24px;
+}
+
+.project__closed .project__when[hidden] + .project__today:empty + .project__add {
+  margin-top: 6px;
+}
+
+.project__closed .meter {
+  margin-top: 9px;
+}
+
+/* "+ add a project" under the cards */
+.project-add {
+  margin-top: 8px;
+}
+
+.project-add .todo-add__btn {
+  margin: -12px 0;
+}
+
+/* Work: the project cards, then Clients */
+.projects + .outreach {
+  margin-top: 56px;
+}
+
+/* ---------- Date picker of a chip ---------- */
+
+.date-pop {
+  position: fixed;
+  z-index: 7;
+  display: flex;
+  flex-direction: column;
+  min-width: 150px;
+  padding: 4px 0;
+  border-radius: 10px;
+  background: var(--cream);
+  box-shadow: 0 0 0 1px rgba(45, 45, 45, 0.08), 0 10px 28px 4px rgba(45, 45, 45, 0.16);
+}
+
+.date-pop__btn {
+  position: relative;
+  display: block;
+  padding: 0 14px;
+  font-size: 15px;
+  line-height: 40px;
+  text-align: left;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.date-pop__btn + .date-pop__btn {
+  border-top: 1px solid rgba(45, 45, 45, 0.08);
+}
+
+.date-pop__btn--remove {
+  color: var(--orange);
+}
+
+/* The native date input covers its button: a tap opens the calendar */
+.date-pop__input,
+.sheet__date input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0.011;
+  font-size: 16px;
+  cursor: pointer;
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+/* ---------- Add / edit a project ---------- */
+
+.sheet {
+  position: fixed;
+  inset: 0;
+  z-index: 8;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding: calc(var(--safe-top) + 72px) 16px 16px;
+  background: rgba(45, 45, 45, 0.25);
+  animation: sheet-in 0.2s ease;
+}
+
+.sheet[hidden] {
+  display: none;
+}
+
+@keyframes sheet-in {
+  from { opacity: 0; }
+}
+
+.sheet__form {
+  display: flex;
+  flex-direction: column;
+  width: min(339px, 100%);
+  padding: 22px 24px 18px;
+  border-radius: var(--card-radius);
+  background: var(--yellow);
+  letter-spacing: -0.02em;
+}
+
+.sheet__title {
+  margin-bottom: 16px;
+  font-family: var(--font-serif);
+  font-size: 34px;
+  font-weight: 400;
+  line-height: 1.1;
+  letter-spacing: -0.03em;
+}
+
+.sheet__input {
+  margin-bottom: 14px;
+}
+
+.sheet__input.is-missing {
+  border-bottom-color: var(--orange);
+}
+
+.sheet__label {
+  display: block;
+  margin: 4px 0 8px;
+  color: var(--orange);
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 18px;
+}
+
+.sheet__deadline {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 16px;
+}
+
+.sheet__date,
+.sheet__none {
+  position: relative;
+  padding: 0 12px;
+  border: 1px solid var(--orange);
+  border-radius: 999px;
+  font-size: 14px;
+  line-height: 28px;
+  white-space: nowrap;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.sheet__date:not(.is-empty),
+.sheet__none.is-on {
+  background: var(--orange);
+  color: var(--cream);
+}
+
+.sheet__date.is-empty {
+  color: var(--orange);
+}
+
+.sheet__none {
+  color: var(--orange);
+}
+
+.sheet__goal {
+  margin-bottom: 16px;
+}
+
+.sheet__goal[hidden],
+.sheet__delete[hidden] {
+  display: none;
+}
+
+.sheet__select {
+  width: 100%;
+  padding: 6px 0;
+  border: 0;
+  border-bottom: 1px solid rgba(45, 45, 45, 0.35);
+  border-radius: 0;
+  background: transparent;
+  color: var(--text);
+  font-family: var(--font-sans);
+  font-size: 16px;
+  line-height: 20px;
+  outline: none;
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+.sheet__actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 18px;
+  margin-top: 4px;
+}
+
+.sheet__save {
+  margin-top: 0;
+}
+
+.sheet__cancel {
+  font-size: 16px;
+  line-height: 36px;
+  touch-action: manipulation;
+}
+
+.sheet__delete {
+  align-self: flex-start;
+  margin-top: 14px;
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 30px;
+  touch-action: manipulation;
+}
+
+.sheet__delete.is-armed {
+  color: var(--orange);
+  font-weight: 500;
 }

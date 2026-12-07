@@ -31,7 +31,8 @@ const REFRESH_EARLY_S = 60;
 const RETRY_MIN_MS = 5 * 1000; // after a failed sync, doubling up to RETRY_MAX_MS
 const RETRY_MAX_MS = 60 * 1000;
 
-// Push order matters: checks and notes need their habit, sub-tasks their goal
+// Push order matters: checks and notes need their habit, sub-tasks their
+// goal, a project's blocks their project
 const TABLES = {
   habits: { key: ['id'], order: 'id' },
   habit_checks: { key: ['date', 'habit_id'], order: 'date,habit_id' },
@@ -40,7 +41,10 @@ const TABLES = {
   sleep: { key: ['date'], order: 'date' },
   mood: { key: ['id'], order: 'date,id' },
   outreach: { key: ['month', 'grid', 'square'], order: 'month,grid,square' },
-  must: { key: ['id'], order: 'id' }, // last: newest table (9_must.sql)
+  must: { key: ['id'], order: 'id' }, // 9_must.sql
+  projects: { key: ['id'], order: 'id' }, // 10_projects.sql
+  project_blocks: { key: ['id'], order: 'id' },
+  routine_checks: { key: ['block_id', 'date'], order: 'block_id,date' },
 };
 
 class AuthError extends Error {}
@@ -185,6 +189,37 @@ const Rows = {
     done_at: item.doneAt || null,
     deleted,
   }),
+  project: (p, deleted = false) => ({
+    id: p.id,
+    kind: p.kind,
+    name: p.name,
+    subtitle: p.subtitle || null,
+    deadline: p.deadline || null,
+    goal_id: p.goalId || null,
+    position: p.position,
+    created_on: p.created,
+    deleted,
+  }),
+  // A project's line: heading, text or task (one-off date or routine)
+  projectBlock: (b, deleted = false) => ({
+    id: b.id,
+    project_id: b.projectId,
+    type: b.type,
+    weight: b.weight,
+    text: b.text,
+    section: b.section || null,
+    position: b.position,
+    due_on: b.due || null,
+    repeat: b.repeat || null,
+    created_on: b.created,
+    done_on: b.doneOn || null,
+    done_at: b.doneAt || null,
+    deleted,
+  }),
+  // doneAt = null: unchecked again (the row stays as history)
+  routineCheck: (blockId, projectId, date, doneAt) => ({
+    block_id: blockId, project_id: projectId, date, done: !!doneAt, done_at: doneAt || null,
+  }),
 };
 
 // A table the server doesn't have yet (its SQL file not run): PostgREST
@@ -197,7 +232,7 @@ const newer = (a, b) => Date.parse(a) > Date.parse(b);
 
 // Everything stored locally, as rows (for the first upload)
 function allRows() {
-  const out = { habits: [], habit_checks: [], habit_notes: [], todos: [], sleep: [], mood: [], outreach: [], must: [] };
+  const out = Object.fromEntries(Object.keys(TABLES).map((t) => [t, []]));
   const d = Store.data;
   for (const h of d.habits) out.habits.push(Rows.habit(h));
   for (const [date, day] of Object.entries(d.days)) {
@@ -220,6 +255,15 @@ function allRows() {
   }
   for (const list of MUST_LISTS) {
     for (const item of d.must[list]) out.must.push(Rows.must(list, item));
+  }
+  for (const p of d.projects) out.projects.push(Rows.project(p));
+  for (const b of d.projectBlocks) out.project_blocks.push(Rows.projectBlock(b));
+  for (const [blockId, days] of Object.entries(d.routineChecks)) {
+    const block = d.projectBlocks.find((b) => b.id === blockId);
+    if (!block) continue;
+    for (const [date, at] of Object.entries(days)) {
+      out.routine_checks.push(Rows.routineCheck(blockId, block.projectId, date, at));
+    }
   }
   // Checks/notes may name habits that aren't in the list (renamed or removed
   // ids): give them a habit row so nothing is rejected.
@@ -295,6 +339,44 @@ function applyRow(table, row) {
       position: row.position,
     });
     items.sort((a, b) => a.position - b.position);
+  } else if (table === 'projects') {
+    d.projects = d.projects.filter((p) => p.id !== row.id);
+    if (row.deleted) return;
+    d.projects.push({
+      id: row.id,
+      kind: row.kind,
+      name: row.name,
+      subtitle: row.subtitle || '',
+      deadline: row.deadline,
+      goalId: row.goal_id,
+      position: row.position,
+      created: row.created_on,
+    });
+  } else if (table === 'project_blocks') {
+    d.projectBlocks = d.projectBlocks.filter((b) => b.id !== row.id);
+    if (row.deleted) {
+      delete d.routineChecks[row.id]; // kept on the server
+      return;
+    }
+    d.projectBlocks.push({
+      id: row.id,
+      projectId: row.project_id,
+      type: row.type,
+      weight: row.weight,
+      text: row.text,
+      section: row.section,
+      position: row.position,
+      due: row.due_on,
+      repeat: row.repeat,
+      created: row.created_on,
+      doneOn: row.done_on,
+      doneAt: row.done_at || null,
+    });
+  } else if (table === 'routine_checks') {
+    const days = d.routineChecks[row.block_id] || (d.routineChecks[row.block_id] = {});
+    if (row.done) days[row.date] = row.done_at || row.updated_at;
+    else delete days[row.date];
+    if (!Object.keys(days).length) delete d.routineChecks[row.block_id];
   }
 }
 

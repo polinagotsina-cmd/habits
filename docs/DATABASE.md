@@ -1,6 +1,6 @@
 # Jade! database
 
-Jade! keeps its data in Supabase (Postgres). The app works from a local copy and syncs it. Other clients, such as the Friday bot, read and write the same tables. The schema is in [`supabase/`](../supabase/): run `1_function.sql`, `2_tables.sql`, `3_security.sql`, `4_goals.sql`, `5_trackers.sql`, `6_moods.sql`, `7_open_nights_and_moods.sql`, `8_outreach.sql`, then `9_must.sql`.
+Jade! keeps its data in Supabase (Postgres). The app works from a local copy and syncs it. Other clients, such as the Friday bot, read and write the same tables. The schema is in [`supabase/`](../supabase/): run `1_function.sql`, `2_tables.sql`, `3_security.sql`, `4_goals.sql`, `5_trackers.sql`, `6_moods.sql`, `7_open_nights_and_moods.sql`, `8_outreach.sql`, `9_must.sql`, then `10_projects.sql`.
 
 ## Connecting
 
@@ -16,7 +16,7 @@ Jade! keeps its data in Supabase (Postgres). The app works from a local copy and
 
 ## Rules for writers
 
-1. **Upsert, don't hard-delete.** Mark rows instead: `done = false`, `note = null`, `deleted = true` (to-dos, moods, Must-Be items), for a night both times `null`, and for a Clients square `state = 'empty'`. Then other devices see the change when they sync.
+1. **Upsert, don't hard-delete.** Mark rows instead: `done = false`, `note = null`, `deleted = true` (to-dos, moods, Must-Be items, projects and their blocks), for a night both times `null`, and for a Clients square `state = 'empty'`. Then other devices see the change when they sync.
 2. **Set `updated_at = now()` on every write.** It's how "latest change wins" works: the server ignores an update whose `updated_at` is older than the stored row. If you leave it out, a plain update is stamped with `now()` anyway.
 3. **Leave `synced_at` alone.** The server sets it. Clients pull rows with `synced_at` after their last pull.
 4. **Ids are text.** Use your own unique strings for new rows. A random UUID is fine.
@@ -218,6 +218,132 @@ sb.table("must").update({
     "done_on": "2026-12-08", "done_at": datetime.now(timezone.utc).isoformat(),
     "updated_at": datetime.now(timezone.utc).isoformat(),
 }).eq("id", ITEM_ID).execute()
+```
+
+### Projects (Projects > Personal / Work)
+Three tables. A project is a yellow card on the Personal or Work tab; inside it are lines ("blocks") like a goal's: section headings, plain text and tasks. A task can have a one-off date, or a repeat rule, which makes it a **routine**. Routines are separate from habits: they don't count in the Habits statistics.
+
+#### `projects`
+| column | type | |
+|---|---|---|
+| `id` | text | key; a new unique string (a random UUID is fine) |
+| `kind` | text | `personal` or `work`: the tab it's on |
+| `name` | text | the big title, e.g. `IELTS` |
+| `subtitle` | text, null | one line under it, e.g. `Target band 6.5` |
+| `deadline` | date, null | `null` = no deadline |
+| `goal_id` | text, null | the linked goal: a `todos.id` with `list = 'goals'` and `parent_id = null`. The goal then shows "SEE THE PROJECT" |
+| `position` | float | order within its tab, ascending |
+| `created_on` | date | |
+| `deleted` | bool | removed by the user (its blocks are marked deleted too) |
+
+Key: (`user_id`, `id`).
+
+#### `project_blocks`: a project's lines
+| column | type | |
+|---|---|---|
+| `id` | text | key |
+| `project_id` | text | → `projects.id` |
+| `type` | text | `task` (has a checkbox) or `text` |
+| `weight` | text | `regular` + `type = 'text'` = a **section heading**; otherwise `thin` |
+| `text` | text | shown as is, without any prefix or date |
+| `section` | text, null | the text of the heading above it (in `position` order), or `null`. The app keeps it up to date; null for headings themselves |
+| `position` | float | order within the project, ascending |
+| `due_on` | date, null | a one-off task's date |
+| `repeat` | text, null | a routine's days: `daily`, or weekdays in Mon..Sun order separated by commas, e.g. `mon,fri`, `mon,wed,fri` |
+| `created_on` | date | |
+| `done_on` | date, null | a **one-off** task: the day it was checked; `null` = open. Always `null` for routines |
+| `done_at` | timestamptz, null | moment it was checked |
+| `deleted` | bool | removed by the user |
+
+Key: (`user_id`, `id`). A task has either `due_on` or `repeat` or neither, never both. One-off task = a task with `repeat = null` (dated or not).
+
+| typed in the app | stored as |
+|---|---|
+| `# Vocabulary` | `type = 'text'`, `weight = 'regular'` |
+| `Check essays with Claude` | `type = 'text'`, `weight = 'thin'` |
+| `[] Travel & tourism` | `type = 'task'` |
+| `[] Health @today`, `@tomorrow`, `@wed`, `@9.12`, `@9 dec` | `type = 'task'`, `due_on` = that day (`@wed` = the next Wednesday after today; a day and month already past = next year) |
+| `[] Watch smth in English @daily` (or `@everyday`) | `type = 'task'`, `repeat = 'daily'` |
+| `[] Training practice @mon fri` | `type = 'task'`, `repeat = 'mon,fri'` |
+
+#### `routine_checks`: a routine done on a day
+| column | type | |
+|---|---|---|
+| `block_id` | text | → `project_blocks.id` (a routine) |
+| `project_id` | text | → `projects.id` |
+| `date` | date | local calendar day it was done |
+| `done` | bool | `false` = unchecked again |
+| `done_at` | timestamptz, null | moment it was checked |
+
+Key: (`user_id`, `block_id`, `date`). **Never delete these rows**: they are the routines' full history (also after a routine or its project is deleted). A missing row means not done that day.
+
+#### Numbers (as shown in the app)
+All percentages are rounded to whole numbers. "This week" is **Monday to Sunday** of the day you report on; it resets every Monday.
+- **A routine's %** = times done this week ÷ times scheduled this week.
+  - scheduled = the days of this week its `repeat` covers: `daily` = 7, `mon,fri` = 2;
+  - done = the days of this week with a `routine_checks` row with `done = true` (on any day), but never more than scheduled.
+  - E.g. `mon,fri` done on Monday = 50%; done on Friday too = 100%. `daily` done 3 days = 3/7 = 43%.
+  - Scheduled days still ahead count too, so the % only reaches 100% when every scheduled day is done.
+- **Routine %** of the project ("IN GENERAL") = all its routines together: Σ done ÷ Σ scheduled this week. With no routines, the app shows the plan % there instead.
+- **Plan %** = one-off tasks with `done_on` set ÷ all one-off tasks (non-deleted, `type = 'task'`, `repeat = null`). 0% with none.
+- **A section's %** = the same, over the one-off tasks whose `section` is that heading.
+- **Days left** = `deadline` − today, in days: `26 days left`, `1 day left`; `Today` on the deadline; `overdue` after it; nothing without a deadline.
+- **Finished project**: it has one-off tasks, all done, and no routines.
+
+#### In the To Do "Today" list
+On their day, a project's tasks also show up in the To Do "Today" list (they are **not** copied into `todos`): one-off tasks with `due_on` = today, routines scheduled today, and one-off tasks with `due_on` before today that aren't done (or were done today): these are overdue and keep coming back every day until done. Checking one there writes the same `project_blocks` / `routine_checks` row as checking it in the project. A missed routine doesn't carry over: it just counts as not done that day.
+
+To **check a task** from outside the app:
+```python
+now = datetime.now(timezone.utc).isoformat()
+# a one-off task
+sb.table("project_blocks").update({
+    "done_on": "2026-12-09", "done_at": now, "updated_at": now,
+}).eq("id", BLOCK_ID).execute()
+# a routine, for one day
+sb.table("routine_checks").upsert({
+    "block_id": BLOCK_ID, "project_id": PROJECT_ID, "date": "2026-12-09",
+    "done": True, "done_at": now, "updated_at": now,
+}, on_conflict="user_id,block_id,date").execute()
+```
+
+#### Sunday report: each project's routine %, plan % and days left
+```python
+from datetime import date, timedelta
+
+def project_report(sb, today: date):
+    monday = today - timedelta(days=today.weekday())
+    week = [monday + timedelta(days=i) for i in range(7)]
+    names = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
+
+    projects = sb.table("projects").select("*").eq("deleted", False).order("position").execute().data
+    blocks = sb.table("project_blocks").select("*").eq("deleted", False).eq("type", "task").execute().data
+    checks = sb.table("routine_checks").select("block_id,date").eq("done", True) \
+        .gte("date", week[0].isoformat()).lte("date", week[6].isoformat()).execute().data
+    done_days = {}
+    for c in checks:
+        done_days.setdefault(c["block_id"], set()).add(c["date"])
+
+    report = []
+    for p in projects:
+        tasks = [b for b in blocks if b["project_id"] == p["id"]]
+        one_off = [b for b in tasks if not b["repeat"]]
+        routines = [b for b in tasks if b["repeat"]]
+        done = scheduled = 0
+        for r in routines:
+            days = names if r["repeat"] == "daily" else r["repeat"].split(",")
+            n = sum(1 for d in week if names[d.weekday()] in days)
+            scheduled += n
+            done += min(len(done_days.get(r["id"], ())), n)
+        plan = sum(1 for b in one_off if b["done_on"]) / len(one_off) if one_off else 0
+        days_left = (date.fromisoformat(p["deadline"]) - today).days if p["deadline"] else None
+        report.append({
+            "name": p["name"], "kind": p["kind"],
+            "routine_pct": round(100 * done / scheduled) if scheduled else None,  # None = no routines
+            "plan_pct": round(100 * plan),
+            "days_left": days_left,  # None = no deadline; 0 = today; < 0 = overdue
+        })
+    return report
 ```
 
 ### Common columns
